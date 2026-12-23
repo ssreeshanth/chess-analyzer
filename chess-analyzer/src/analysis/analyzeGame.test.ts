@@ -187,6 +187,31 @@ describe('analyzeGame', () => {
     expect(summary.openingName).toBe("King's Pawn Opening");
   });
 
+  it('does not classify opening-like SAN moves as book when starting from a custom [FEN] position', async () => {
+    const customFen = 'r1bqkbnr/pppp1ppp/2n5/4p3/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 2 3';
+    const pgn = `[FEN "${customFen}"]\n[SetUp "1"]\n\n3. e4 *`;
+    const parsed = parsePgnPositions(pgn);
+    const fens = [parsed.initialFen, ...parsed.frames.map((f) => f.fenAfter)];
+
+    const evalMap = new Map<string, EngineLine[]>([
+      [fens[0], [makeLine(1, 'e2e4', 20)]],
+      [fens[1], [makeLine(1, 'f8c5', 20)]],
+    ]);
+
+    const engine = {
+      evaluateFen: vi.fn(async (fen: string) => evalMap.get(fen) ?? []),
+      stop: vi.fn(),
+    };
+
+    const summary = await analyzeGame(pgn, engine, { depth: 12 });
+
+    expect(summary.plies).toHaveLength(1);
+    expect(summary.plies[0].classification).toBe('best');
+    expect(summary.plies[0].classification).not.toBe('book');
+    expect(summary.plies[0].openingName).toBeUndefined();
+    expect(summary.openingName).toBe('Custom / Irregular Opening');
+  });
+
   it('computes accuracies, 12-category counts, openingName fallbacks, and opponentJustBlundered', async () => {
     // 1. e4 (book: White 50 -> 50)
     // 1... a5 (blunder: Black 50 -> 20, drop 30; White now has 80)

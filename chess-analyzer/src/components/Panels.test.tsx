@@ -135,6 +135,8 @@ describe('SummaryPanel', () => {
     for (const cls of CLASSIFICATION_ORDER) {
       expect(screen.getByText(CLASSIFICATION_META[cls].label)).toBeInTheDocument();
     }
+    const inaccuracySymbol = screen.getByText(CLASSIFICATION_META.inaccuracy.symbol);
+    expect(inaccuracySymbol).toHaveClass('text-[#1f1e1c]');
     expect(screen.getByRole('button', { name: /hide empty/i })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -146,7 +148,7 @@ describe('MoveList', () => {
   it('renders a 2-column move table with move numbers, SAN moves, colored classification pills, and invokes onSelectPly', () => {
     const plies: PlyAnalysis[] = [
       makePly({ ply: 1, moveNumber: 1, moveSan: 'e4', color: 'w', classification: 'book' }),
-      makePly({ ply: 2, moveNumber: 1, moveSan: 'e5', color: 'b', classification: 'best' }),
+      makePly({ ply: 2, moveNumber: 1, moveSan: 'e5', color: 'b', classification: 'inaccuracy' }),
       makePly({ ply: 3, moveNumber: 2, moveSan: 'Qh5', color: 'w', classification: 'blunder' }),
     ];
 
@@ -168,6 +170,11 @@ describe('MoveList', () => {
     const qh5Button = screen.getByRole('button', { name: /Qh5/i });
     const pill = screen.getByText(CLASSIFICATION_META.blunder.symbol);
     expect(pill).toHaveStyle({ backgroundColor: CLASSIFICATION_META.blunder.color });
+    expect(pill).toHaveClass('text-white');
+
+    const inaccuracyPill = screen.getByText(CLASSIFICATION_META.inaccuracy.symbol);
+    expect(inaccuracyPill).toHaveStyle({ backgroundColor: CLASSIFICATION_META.inaccuracy.color });
+    expect(inaccuracyPill).toHaveClass('text-[#1f1e1c]');
 
     const e5Button = screen.getByRole('button', { name: /e5/i });
     expect(e5Button).toHaveAttribute('aria-current', 'step');
@@ -364,5 +371,43 @@ describe('ImportModal', () => {
     await waitFor(() => {
       expect(screen.queryByText('Stale Lichess error')).not.toBeInTheDocument();
     });
+  });
+
+  it('clears transient pgnError and fetchError when closing and reopening the modal', async () => {
+    vi.spyOn(gameImport, 'fetchChessComGames').mockRejectedValueOnce(
+      new Error('Temporary Chess.com error'),
+    );
+
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ImportModal isOpen={true} onClose={onClose} onLoadPgn={vi.fn()} />,
+    );
+
+    // Trigger pgnError on Paste PGN tab
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Please paste a valid PGN/i);
+
+    // Close via button and reopen via prop
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<ImportModal isOpen={false} onClose={onClose} onLoadPgn={vi.fn()} />);
+    rerender(<ImportModal isOpen={true} onClose={onClose} onLoadPgn={vi.fn()} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Trigger fetchError on Chess.com tab
+    fireEvent.click(screen.getByRole('tab', { name: /chess\.com/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /username/i }), {
+      target: { value: 'hikaru' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /fetch games/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Temporary Chess.com error');
+    });
+
+    // Close via isOpen transition to false, then reopen
+    rerender(<ImportModal isOpen={false} onClose={onClose} onLoadPgn={vi.fn()} />);
+    rerender(<ImportModal isOpen={true} onClose={onClose} onLoadPgn={vi.fn()} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

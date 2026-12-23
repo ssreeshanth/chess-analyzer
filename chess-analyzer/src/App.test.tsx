@@ -218,7 +218,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Analyzing move 1 of/i)).toBeInTheDocument();
+      expect(screen.getByText(/Analyzing position 1 of/i)).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
@@ -324,5 +324,65 @@ describe('App', () => {
     const blackMateCommentary = screen.getByTestId('move-commentary');
     expect(blackMateCommentary).not.toHaveTextContent('—');
     expect(blackMateCommentary).toHaveTextContent('-M1');
+  });
+
+  it('does not duplicate engine init errors into gameError and clears engineError on successful retry', async () => {
+    mockInit.mockRejectedValueOnce(new Error('Init failed once'));
+    mockInit.mockRejectedValueOnce(new Error('Init failed twice'));
+    mockInit.mockResolvedValueOnce(undefined);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+      expect(screen.getByRole('alert')).toHaveTextContent(/Engine unavailable: Init failed once/i);
+    });
+
+    // Retry via Review Game when init still fails -> updates engine banner only (no duplicate gameError)
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert');
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toHaveTextContent(/Engine unavailable: Init failed twice/i);
+    });
+
+    // Retry via Review Game when init succeeds -> clears engine error banner cleanly
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+  });
+
+  it('uses dark text on inaccuracy badges in commentary and aligns EvalBar inside ChessBoardPanel', async () => {
+    const evals = [
+      [line('e2e4', 20)],
+      [line('c7c5', 20)],
+      [line('g1f3', 100)], // 1...e5 drops ~7.3 win prob points (> 5, < 10) -> inaccuracy
+    ];
+    let idx = 0;
+    mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+      target: { value: `[White "W"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /e5/i }));
+    const commentary = screen.getByTestId('move-commentary');
+    expect(commentary).toHaveTextContent('Inaccuracy');
+    const symbolBadge = commentary.querySelector('span[style]');
+    expect(symbolBadge).toHaveClass('text-[#1f1e1c]');
+
+    // EvalBar sits inside the same flex row as board-square-wrapper
+    const boardWrapper = screen.getByTestId('board-square-wrapper');
+    expect(boardWrapper.parentElement).toContainElement(screen.getByTestId('eval-bar'));
   });
 });

@@ -160,6 +160,61 @@ describe('ChessBoardPanel', () => {
     expect(screen.getByText('Not quite, try again.')).toBeInTheDocument();
   });
 
+  it('keeps the hint arrow visible when showHintArrow is true even after retry feedback, and hides it when false', () => {
+    const { container, rerender } = render(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={false}
+        showHintArrow={true}
+        practicePrompt={{
+          promptText: 'Find the best move!',
+          feedback: { type: 'retry', message: 'Not the best move — try again or click Show Best.' },
+        }}
+      />,
+    );
+
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).not.toBeNull();
+
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={true}
+        showHintArrow={false}
+        practicePrompt={{
+          promptText: 'Find the best move!',
+          feedback: { type: 'correct', message: 'Great!' },
+        }}
+      />,
+    );
+
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).toBeNull();
+  });
+
+  it('renders evalBar only alongside the square board wrapper, avoids clipping outer-file badges, and uses dark text on inaccuracy badges', () => {
+    render(
+      <ChessBoardPanel
+        {...defaultProps}
+        evalBar={<EvalBar evalLine={makeEvalLine({ scoreCp: 120 })} orientation="white" />}
+        currentPly={makePly({ to: 'h4', classification: 'inaccuracy' })}
+      />,
+    );
+
+    const wrapper = screen.getByTestId('board-square-wrapper');
+    expect(wrapper).not.toHaveClass('overflow-hidden');
+    expect(wrapper.parentElement).toContainElement(screen.getByTestId('eval-bar'));
+    expect(wrapper.parentElement).not.toContainElement(
+      screen.getByRole('button', { name: /flip/i }),
+    );
+
+    const badge = screen.getByTestId('classification-badge');
+    expect(badge).toHaveStyle({ left: '100%' });
+    expect(badge).toHaveClass('text-[#1f1e1c]');
+  });
+
   it('wires Flip, First, Prev, Next, and Last buttons to callbacks and respects disabled states', () => {
     const onFlip = vi.fn();
     const onFirst = vi.fn();
@@ -206,15 +261,19 @@ describe('ChessBoardPanel', () => {
 });
 
 describe('EvalGraph', () => {
-  it('renders the evaluation graph container for analyzed plies', () => {
+  it('renders the evaluation graph container for analyzed plies and ignores empty clicks', () => {
     const plies = [
       makePly({ ply: 1, whiteWinProbAfter: 54 }),
       makePly({ ply: 2, moveSan: 'e5', color: 'b', whiteWinProbAfter: 50 }),
       makePly({ ply: 3, moveNumber: 2, moveSan: 'Qh5', whiteWinProbAfter: 41 }),
     ];
+    const onSelectPly = vi.fn();
 
-    render(<EvalGraph plies={plies} currentPlyIndex={2} onSelectPly={vi.fn()} />);
+    render(<EvalGraph plies={plies} currentPlyIndex={2} onSelectPly={onSelectPly} />);
 
-    expect(screen.getByTestId('eval-graph')).toBeInTheDocument();
+    const graph = screen.getByTestId('eval-graph');
+    expect(graph).toBeInTheDocument();
+    fireEvent.click(graph);
+    expect(onSelectPly).not.toHaveBeenCalled();
   });
 });

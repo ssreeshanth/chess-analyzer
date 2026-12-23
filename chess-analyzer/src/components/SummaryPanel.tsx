@@ -3,6 +3,7 @@ import { Award, BookOpen } from 'lucide-react';
 import {
   CLASSIFICATION_META,
   CLASSIFICATION_ORDER,
+  getClassificationBadgeTextColor,
   type AnalysisSide,
   type GameReviewSummary,
 } from '../types/chess';
@@ -142,7 +143,7 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
                   <td className="py-1.5">
                     <div className="flex items-center justify-center gap-1.5">
                       <span
-                        className="inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
+                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${getClassificationBadgeTextColor(cls)}`}
                         style={{ backgroundColor: meta.color }}
                         aria-hidden="true"
                       >

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   ArrowUpDown,
   ChevronLeft,
@@ -7,7 +7,11 @@ import {
   ChevronsRight,
 } from 'lucide-react';
 import { Chessboard, type Arrow, type ChessboardOptions } from 'react-chessboard';
-import { CLASSIFICATION_META, type PlyAnalysis } from '../types/chess';
+import {
+  CLASSIFICATION_META,
+  getClassificationBadgeTextColor,
+  type PlyAnalysis,
+} from '../types/chess';
 
 export interface PracticePromptState {
   promptText: string;
@@ -22,6 +26,8 @@ export interface ChessBoardPanelProps {
   orientation: 'white' | 'black';
   currentPly?: PlyAnalysis | null;
   showBestMoveArrow: boolean;
+  showHintArrow?: boolean;
+  evalBar?: ReactNode;
   practicePrompt?: PracticePromptState | null;
   onPieceDrop?: (sourceSquare: string, targetSquare: string) => boolean;
   onFlip: () => void;
@@ -68,6 +74,8 @@ export function ChessBoardPanel({
   orientation,
   currentPly,
   showBestMoveArrow,
+  showHintArrow = false,
+  evalBar,
   practicePrompt,
   onPieceDrop,
   onFlip,
@@ -81,9 +89,9 @@ export function ChessBoardPanel({
   const isPracticeActive = Boolean(practicePrompt);
   const bestMoveUci = currentPly?.evalBefore[0]?.bestMoveUci;
 
-  const showHintArrow = practicePrompt?.feedback?.type === 'hint';
+  const showArrow = practicePrompt ? Boolean(showHintArrow) : showBestMoveArrow;
   const arrows: Arrow[] =
-    ((showBestMoveArrow && !isPracticeActive) || showHintArrow) &&
+    showArrow &&
     bestMoveUci &&
     bestMoveUci.length >= 4
       ? [
@@ -145,22 +153,28 @@ export function ChessBoardPanel({
         </div>
       )}
 
-      <div className="relative aspect-square w-full overflow-hidden rounded shadow-lg">
-        <Chessboard options={boardOptions} />
-        {badgeMeta && badgeAnchor && (
-          <div
-            data-testid="classification-badge"
-            title={badgeMeta.label}
-            className="pointer-events-none absolute z-20 flex h-6 w-6 -translate-x-[85%] translate-y-[15%] items-center justify-center rounded-full border-2 border-[#1f1e1c] text-[11px] font-extrabold leading-none text-white shadow-md"
-            style={{
-              left: badgeAnchor.left,
-              top: badgeAnchor.top,
-              backgroundColor: badgeMeta.color,
-            }}
-          >
-            {badgeMeta.symbol}
-          </div>
-        )}
+      <div className="flex w-full items-stretch gap-2">
+        {evalBar ? <div className="flex shrink-0 self-stretch">{evalBar}</div> : null}
+        <div
+          data-testid="board-square-wrapper"
+          className="relative aspect-square min-w-0 flex-1 rounded shadow-lg"
+        >
+          <Chessboard options={boardOptions} />
+          {currentPly && badgeMeta && badgeAnchor && (
+            <div
+              data-testid="classification-badge"
+              title={badgeMeta.label}
+              className={`pointer-events-none absolute z-20 flex h-6 w-6 -translate-x-[85%] translate-y-[15%] items-center justify-center rounded-full border-2 border-[#1f1e1c] text-[11px] font-extrabold leading-none shadow-md ${getClassificationBadgeTextColor(currentPly.classification)}`}
+              style={{
+                left: badgeAnchor.left,
+                top: badgeAnchor.top,
+                backgroundColor: badgeMeta.color,
+              }}
+            >
+              {badgeMeta.symbol}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-1.5 rounded-md bg-[#262421] p-1.5">

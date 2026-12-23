@@ -53,6 +53,9 @@ export interface AnalyzeGameOptions {
   signal?: AbortSignal;
 }
 
+const STANDARD_STARTING_POSITION =
+  'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+
 function createAbortError(message = 'Analysis aborted'): Error {
   const err = new Error(message);
   err.name = 'AbortError';
@@ -237,7 +240,8 @@ export async function analyzeGame(
   let blackAccuracySum = 0;
   let blackPlyCount = 0;
 
-  let inOpeningBook = true;
+  const initialPositionKey = initialFen.split(' ').slice(0, 4).join(' ');
+  let inOpeningBook = initialPositionKey === STANDARD_STARTING_POSITION;
   let lastOpeningName: string | undefined;
   let opponentJustBlundered = false;
 

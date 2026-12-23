@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { CLASSIFICATION_META, type PlyAnalysis } from '../types/chess';
+import {
+  CLASSIFICATION_META,
+  getClassificationBadgeTextColor,
+  type PlyAnalysis,
+} from '../types/chess';
 
 export interface MoveListProps {
   plies: PlyAnalysis[];
@@ -88,7 +92,7 @@ export function MoveList({
           </span>
         ) : (
           <span
-            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
+            className={`inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[10px] font-bold ${getClassificationBadgeTextColor(ply.classification)}`}
             style={{ backgroundColor: meta.color }}
             title={meta.label}
           >

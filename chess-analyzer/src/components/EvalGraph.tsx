@@ -46,7 +46,7 @@ export function EvalGraph({ plies, currentPlyIndex, onSelectPly }: EvalGraphProp
           margin={{ top: 4, right: 4, bottom: 4, left: 4 }}
           onClick={(state) => {
             const raw = state?.activeLabel ?? state?.activeTooltipIndex;
-            if (raw !== undefined && raw !== null) {
+            if (raw !== undefined && raw !== null && raw !== '') {
               const index = Number(raw);
               if (!Number.isNaN(index) && index >= 0 && index <= plies.length) {
                 onSelectPly(index);

@@ -42,12 +42,16 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
     setPrevIsOpen(isOpen);
     if (!isOpen) {
       setLoading(false);
+      setPgnError(null);
+      setFetchError(null);
     }
   }
 
   const handleClose = () => {
     requestIdRef.current += 1;
     setLoading(false);
+    setPgnError(null);
+    setFetchError(null);
     onClose();
   };
 
@@ -60,6 +64,8 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
       if (event.key === 'Escape') {
         requestIdRef.current += 1;
         setLoading(false);
+        setPgnError(null);
+        setFetchError(null);
         onClose();
       }
     };

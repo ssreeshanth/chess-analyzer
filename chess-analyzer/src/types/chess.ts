@@ -124,6 +124,16 @@ export const CLASSIFICATION_META: Record<MoveClassification, ClassificationMeta>
   },
 };
 
+/**
+ * Returns the foreground text color class for a classification badge/pill so
+ * light backgrounds (such as `inaccuracy` `#f7c631`) maintain accessible contrast.
+ */
+export function getClassificationBadgeTextColor(
+  classification: MoveClassification,
+): string {
+  return classification === 'inaccuracy' ? 'text-[#1f1e1c]' : 'text-white';
+}
+
 export interface EngineLine {
   pvIndex: number; // 1 = best move, 2 = second best
   bestMoveUci: string; // e.g. "e2e4"

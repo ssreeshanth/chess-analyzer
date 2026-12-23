@@ -29,6 +29,7 @@ import { SummaryPanel } from './components/SummaryPanel';
 import { StockfishWorker } from './engine/stockfishWorker';
 import {
   CLASSIFICATION_META,
+  getClassificationBadgeTextColor,
   type AnalysisSide,
   type EngineLine,
   type GameReviewSummary,
@@ -152,6 +153,7 @@ function App() {
       .then(() => {
         if (cancelled) return;
         setEngineStatus('ready');
+        setEngineError(null);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -358,7 +360,21 @@ function App() {
     setProgress({ done: 0, total: totalPlies + 1 });
 
     try {
-      await worker.init();
+      try {
+        await worker.init();
+      } catch (initErr) {
+        if (isAbortError(initErr) || controller.signal.aborted) {
+          return;
+        }
+        const message =
+          initErr instanceof Error
+            ? initErr.message
+            : 'Failed to initialize Stockfish engine.';
+        setEngineStatus('error');
+        setEngineError(message);
+        return;
+      }
+
       if (controller.signal.aborted || abortControllerRef.current !== controller) {
         return;
       }
@@ -727,7 +743,7 @@ function App() {
             <div className="mb-1.5 flex items-center justify-between text-xs">
               <span className="flex items-center gap-2 font-medium text-[#f0ece6]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#81b64c]" aria-hidden="true" />
-                Analyzing move {progress.done} of {progress.total}...
+                Analyzing position {progress.done} of {progress.total}...
               </span>
               <span className="font-mono text-[#bab5ad]">{progressPercent}%</span>
             </div>
@@ -795,29 +811,26 @@ function App() {
 
           {/* Center Column: EvalBar + ChessBoardPanel + Practice Controls */}
           <section className="order-1 flex flex-col items-center gap-3 xl:order-2">
-            <div className="flex w-full max-w-[600px] items-stretch gap-2">
-              <div className="flex shrink-0 self-stretch">
-                <EvalBar evalLine={currentEvalLine} orientation={orientation} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <ChessBoardPanel
-                  fen={displayFen}
-                  orientation={orientation}
-                  currentPly={currentPly}
-                  showBestMoveArrow={showBestMoveArrow}
-                  practicePrompt={practicePrompt}
-                  onPieceDrop={activeMistake && !practiceSolved ? handlePracticeDrop : undefined}
-                  onFlip={() =>
-                    setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))
-                  }
-                  onFirst={() => goToPly(0)}
-                  onPrev={() => goToPly(displayedPlyIndex - 1)}
-                  onNext={() => goToPly(displayedPlyIndex + 1)}
-                  onLast={() => goToPly(totalPlies)}
-                  canPrev={displayedPlyIndex > 0}
-                  canNext={displayedPlyIndex < totalPlies}
-                />
-              </div>
+            <div className="w-full max-w-[600px]">
+              <ChessBoardPanel
+                evalBar={<EvalBar evalLine={currentEvalLine} orientation={orientation} />}
+                fen={displayFen}
+                orientation={orientation}
+                currentPly={currentPly}
+                showBestMoveArrow={showBestMoveArrow}
+                showHintArrow={practiceRevealed && !practiceSolved}
+                practicePrompt={practicePrompt}
+                onPieceDrop={activeMistake && !practiceSolved ? handlePracticeDrop : undefined}
+                onFlip={() =>
+                  setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))
+                }
+                onFirst={() => goToPly(0)}
+                onPrev={() => goToPly(displayedPlyIndex - 1)}
+                onNext={() => goToPly(displayedPlyIndex + 1)}
+                onLast={() => goToPly(totalPlies)}
+                canPrev={displayedPlyIndex > 0}
+                canNext={displayedPlyIndex < totalPlies}
+              />
             </div>
 
             {activeMistake ? (
@@ -873,7 +886,7 @@ function App() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-extrabold text-white"
+                        className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-extrabold ${getClassificationBadgeTextColor(currentPly.classification)}`}
                         style={{
                           backgroundColor: CLASSIFICATION_META[currentPly.classification].color,
                         }}
