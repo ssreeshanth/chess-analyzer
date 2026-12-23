@@ -21,9 +21,17 @@ export interface PracticePromptState {
   } | null;
 }
 
+export interface BoardPlayersInfo {
+  whiteName: string;
+  blackName: string;
+  whiteElo?: string;
+  blackElo?: string;
+}
+
 export interface ChessBoardPanelProps {
   fen: string;
   orientation: 'white' | 'black';
+  players?: BoardPlayersInfo;
   currentPly?: PlyAnalysis | null;
   showBestMoveArrow: boolean;
   showHintArrow?: boolean;
@@ -72,6 +80,7 @@ const FEEDBACK_STYLES: Record<'correct' | 'retry' | 'hint', string> = {
 export function ChessBoardPanel({
   fen,
   orientation,
+  players,
   currentPly,
   showBestMoveArrow,
   showHintArrow = false,
@@ -86,6 +95,16 @@ export function ChessBoardPanel({
   canPrev,
   canNext,
 }: ChessBoardPanelProps) {
+  const topPlayer = players
+    ? orientation === 'white'
+      ? { side: 'Black' as const, name: players.blackName, elo: players.blackElo, isWhite: false }
+      : { side: 'White' as const, name: players.whiteName, elo: players.whiteElo, isWhite: true }
+    : null;
+  const bottomPlayer = players
+    ? orientation === 'white'
+      ? { side: 'White' as const, name: players.whiteName, elo: players.whiteElo, isWhite: true }
+      : { side: 'Black' as const, name: players.blackName, elo: players.blackElo, isWhite: false }
+    : null;
   const isPracticeActive = Boolean(practicePrompt);
   const bestMoveUci = currentPly?.evalBefore[0]?.bestMoveUci;
 
@@ -153,6 +172,31 @@ export function ChessBoardPanel({
         </div>
       )}
 
+      {topPlayer && (
+        <div
+          data-testid="player-bar-top"
+          className="flex items-center justify-between gap-2 rounded-md border border-[#312e2b] bg-[#262421] px-2.5 py-1.5 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`inline-block h-3 w-3 shrink-0 rounded-xs border border-[#56524c] ${
+                topPlayer.isWhite ? 'bg-[#f0ece6]' : 'bg-[#1f1e1c]'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="shrink-0 rounded bg-[#312e2b] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+              {topPlayer.side}
+            </span>
+            <span className="truncate font-semibold text-[#f0ece6]">{topPlayer.name}</span>
+          </div>
+          {topPlayer.elo ? (
+            <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
+              {topPlayer.elo}
+            </span>
+          ) : null}
+        </div>
+      )}
+
       <div className="flex w-full items-stretch gap-2">
         {evalBar ? <div className="flex shrink-0 self-stretch">{evalBar}</div> : null}
         <div
@@ -176,6 +220,31 @@ export function ChessBoardPanel({
           )}
         </div>
       </div>
+
+      {bottomPlayer && (
+        <div
+          data-testid="player-bar-bottom"
+          className="flex items-center justify-between gap-2 rounded-md border border-[#312e2b] bg-[#262421] px-2.5 py-1.5 text-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`inline-block h-3 w-3 shrink-0 rounded-xs border border-[#56524c] ${
+                bottomPlayer.isWhite ? 'bg-[#f0ece6]' : 'bg-[#1f1e1c]'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="shrink-0 rounded bg-[#312e2b] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+              {bottomPlayer.side}
+            </span>
+            <span className="truncate font-semibold text-[#f0ece6]">{bottomPlayer.name}</span>
+          </div>
+          {bottomPlayer.elo ? (
+            <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
+              {bottomPlayer.elo}
+            </span>
+          ) : null}
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-1.5 rounded-md bg-[#262421] p-1.5">
         <div className="flex flex-1 items-center gap-1.5">

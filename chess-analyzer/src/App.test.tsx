@@ -49,7 +49,7 @@ describe('App', () => {
     render(<App />);
 
     expect(screen.getByText(/Opera Game/i)).toBeInTheDocument();
-    expect(screen.getByText(/Paul Morphy/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Paul Morphy/i).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /review game/i })).toBeInTheDocument();
 
     const depthSelect = screen.getByRole('combobox', { name: /depth/i });
@@ -158,8 +158,8 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
 
     expect(screen.getByText('Alice vs Bob')).toBeInTheDocument();
-    expect(screen.getByText('Alice')).toBeInTheDocument();
-    expect(screen.getByText('vs Bob')).toBeInTheDocument();
+    expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/Alice/);
+    expect(screen.getByTestId('loaded-player-black')).toHaveTextContent(/Bob/);
 
     // Run Review Game
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
@@ -384,5 +384,42 @@ describe('App', () => {
     // EvalBar sits inside the same flex row as board-square-wrapper
     const boardWrapper = screen.getByTestId('board-square-wrapper');
     expect(boardWrapper.parentElement).toContainElement(screen.getByTestId('eval-bar'));
+  });
+
+  it('shows White/Black labels on Loaded Game & board player bars and displays relative match Elo after review', async () => {
+    const evals = [
+      [line('e2e4', 20)],
+      [line('e7e5', 20)],
+      [line('g1f3', 150)],
+    ];
+    let idx = 0;
+    mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+      target: {
+        value: `[White "Alice"]\n[Black "Bob"]\n[WhiteElo "1850"]\n[BlackElo "1700"]\n[Result "*"]\n\n1. e4 e5 *`,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+
+    expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/White/i);
+    expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/Alice/);
+    expect(screen.getByTestId('loaded-player-black')).toHaveTextContent(/Black/i);
+    expect(screen.getByTestId('loaded-player-black')).toHaveTextContent(/Bob/);
+    expect(screen.getByTestId('loaded-relative-elo')).toHaveTextContent(/White \+150/i);
+
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/Black/i);
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/Bob/);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/White/i);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Alice/);
+
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('relative-match-elo')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('match-elo-white')).toHaveTextContent(/\d{3,4}/);
+    expect(screen.getByTestId('match-elo-black')).toHaveTextContent(/\d{3,4}/);
   });
 });

@@ -258,6 +258,33 @@ describe('ChessBoardPanel', () => {
     expect(screen.getByRole('button', { name: /next/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /last/i })).toBeDisabled();
   });
+
+  it('renders top and bottom player bars identifying White and Black for the current orientation', () => {
+    const players = {
+      whiteName: 'Paul Morphy',
+      blackName: 'Duke Karl',
+      whiteElo: '2450',
+      blackElo: '1900',
+    };
+
+    const { rerender } = render(
+      <ChessBoardPanel {...defaultProps} orientation="white" players={players} />,
+    );
+
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/Black/i);
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/Duke Karl/);
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/1900/);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/White/i);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Paul Morphy/);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/2450/);
+
+    rerender(<ChessBoardPanel {...defaultProps} orientation="black" players={players} />);
+
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/White/i);
+    expect(screen.getByTestId('player-bar-top')).toHaveTextContent(/Paul Morphy/);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Black/i);
+    expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Duke Karl/);
+  });
 });
 
 describe('EvalGraph', () => {

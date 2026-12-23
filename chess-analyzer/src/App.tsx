@@ -18,7 +18,7 @@ import {
   type ParsedMoveFrame,
   type ParsedPgnPositions,
 } from './analysis/analyzeGame';
-import { expectedPointsForSide } from './analysis/classifier';
+import { expectedPointsForSide, parseNumericElo } from './analysis/classifier';
 import { SAMPLE_GAMES } from './api/gameImport';
 import { ChessBoardPanel, type PracticePromptState } from './components/ChessBoardPanel';
 import { EvalBar } from './components/EvalBar';
@@ -785,20 +785,71 @@ function App() {
                   {parsedGame.headers.Result}
                 </span>
               </div>
-              <div className="mt-1.5 text-sm font-semibold text-[#f0ece6]">
-                {parsedGame.headers.White}
-                {parsedGame.headers.WhiteElo ? (
-                  <span className="ml-1 text-xs font-normal text-[#bab5ad]">
-                    ({parsedGame.headers.WhiteElo})
-                  </span>
-                ) : null}
+              <div className="mt-2 flex flex-col gap-1">
+                <div
+                  data-testid="loaded-player-white"
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#56524c] bg-[#f0ece6]"
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+                      White
+                    </span>
+                    <span className="truncate font-semibold text-[#f0ece6]">
+                      {parsedGame.headers.White}
+                    </span>
+                  </div>
+                  {parsedGame.headers.WhiteElo ? (
+                    <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
+                      {parsedGame.headers.WhiteElo}
+                    </span>
+                  ) : null}
+                </div>
+                <div
+                  data-testid="loaded-player-black"
+                  className="flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#56524c] bg-[#1f1e1c]"
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+                      Black
+                    </span>
+                    <span className="truncate font-semibold text-[#f0ece6]">
+                      {parsedGame.headers.Black}
+                    </span>
+                  </div>
+                  {parsedGame.headers.BlackElo ? (
+                    <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
+                      {parsedGame.headers.BlackElo}
+                    </span>
+                  ) : null}
+                </div>
               </div>
-              <div className="text-xs text-[#bab5ad]">
-                vs {parsedGame.headers.Black}
-                {parsedGame.headers.BlackElo ? (
-                  <span className="ml-1">({parsedGame.headers.BlackElo})</span>
-                ) : null}
-              </div>
+              {(() => {
+                const wElo = parseNumericElo(parsedGame.headers.WhiteElo);
+                const bElo = parseNumericElo(parsedGame.headers.BlackElo);
+                if (wElo === null || bElo === null) {
+                  return null;
+                }
+                const diff = wElo - bElo;
+                const diffLabel =
+                  diff === 0 ? 'Even (0)' : diff > 0 ? `White +${diff}` : `Black +${Math.abs(diff)}`;
+                return (
+                  <div
+                    data-testid="loaded-relative-elo"
+                    className="mt-1.5 flex items-center justify-between rounded bg-[#1f1e1c] px-2 py-1 text-[11px] text-[#bab5ad]"
+                  >
+                    <span>Rating Gap</span>
+                    <span className="font-semibold tabular-nums text-[#f0ece6]">{diffLabel}</span>
+                  </div>
+                );
+              })()}
               {parsedGame.headers.Opening ? (
                 <div className="mt-1.5 truncate text-[11px] text-[#a88865]">
                   {parsedGame.headers.Opening}
@@ -816,6 +867,12 @@ function App() {
                 evalBar={<EvalBar evalLine={currentEvalLine} orientation={orientation} />}
                 fen={displayFen}
                 orientation={orientation}
+                players={{
+                  whiteName: parsedGame.headers.White,
+                  blackName: parsedGame.headers.Black,
+                  whiteElo: parsedGame.headers.WhiteElo,
+                  blackElo: parsedGame.headers.BlackElo,
+                }}
                 currentPly={currentPly}
                 showBestMoveArrow={showBestMoveArrow}
                 showHintArrow={practiceRevealed && !practiceSolved}

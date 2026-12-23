@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Award, BookOpen } from 'lucide-react';
+import { Award, BookOpen, Gauge } from 'lucide-react';
+import { calculateRelativeMatchElo } from '../analysis/classifier';
 import {
   CLASSIFICATION_META,
   CLASSIFICATION_ORDER,
@@ -13,9 +14,16 @@ export interface SummaryPanelProps {
   analysisSide: AnalysisSide;
 }
 
+function formatRelativeSideDelta(diff: number): string {
+  if (diff === 0) {
+    return 'Even (0)';
+  }
+  return diff > 0 ? `White +${diff}` : `Black +${Math.abs(diff)}`;
+}
+
 /**
- * Displays post-review accuracy cards, player metadata, opening name,
- * and the 12-classification move breakdown table.
+ * Displays post-review accuracy cards, explicit White/Black player metadata,
+ * relative match Elo estimates, opening name, and the 12-classification breakdown.
  */
 export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
   const [showAll, setShowAll] = useState(false);
@@ -33,6 +41,12 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
 
   const highlightWhite = analysisSide === 'w' || analysisSide === 'both';
   const highlightBlack = analysisSide === 'b' || analysisSide === 'both';
+  const matchElo = calculateRelativeMatchElo({
+    whiteAccuracy: summary.whiteAccuracy,
+    blackAccuracy: summary.blackAccuracy,
+    whiteElo: summary.whiteElo,
+    blackElo: summary.blackElo,
+  });
 
   const visibleClassifications = CLASSIFICATION_ORDER.filter(
     (cls) => showAll || summary.whiteCounts[cls] + summary.blackCounts[cls] > 0,
@@ -42,16 +56,32 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
     <div className="flex flex-col gap-3 rounded-lg border border-[#312e2b] bg-[#262421] p-3 text-[#f0ece6]">
       {/* Players & Result */}
       <div className="flex items-center justify-between gap-2 border-b border-[#312e2b] pb-2 text-xs">
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-[#f0ece6]">
-            {summary.whiteName}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div data-testid="summary-player-white" className="flex items-center gap-1.5 truncate">
+            <span
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#56524c] bg-[#f0ece6]"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+              White
+            </span>
+            <span className="truncate font-semibold text-[#f0ece6]">{summary.whiteName}</span>
             {summary.whiteElo ? (
-              <span className="ml-1 font-normal text-[#bab5ad]">({summary.whiteElo})</span>
+              <span className="shrink-0 font-normal text-[#bab5ad]">({summary.whiteElo})</span>
             ) : null}
           </div>
-          <div className="truncate text-[#bab5ad]">
-            vs {summary.blackName}
-            {summary.blackElo ? <span className="ml-1">({summary.blackElo})</span> : null}
+          <div data-testid="summary-player-black" className="flex items-center gap-1.5 truncate">
+            <span
+              className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#56524c] bg-[#1f1e1c]"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+              Black
+            </span>
+            <span className="truncate font-semibold text-[#f0ece6]">{summary.blackName}</span>
+            {summary.blackElo ? (
+              <span className="shrink-0 text-[#bab5ad]">({summary.blackElo})</span>
+            ) : null}
           </div>
         </div>
         <span className="shrink-0 rounded bg-[#312e2b] px-2 py-0.5 font-mono text-xs font-semibold text-[#f0ece6]">
@@ -59,7 +89,7 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
         </span>
       </div>
 
-      {/* Accuracy Cards */}
+      {/* Accuracy & Match Elo Cards */}
       <div className="grid grid-cols-2 gap-2">
         <div
           data-testid="accuracy-card-white"
@@ -70,11 +100,21 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
               : 'border-[#312e2b] bg-[#1f1e1c]/70 opacity-75'
           }`}
         >
-          <span className="text-[11px] font-medium uppercase tracking-wide text-[#bab5ad]">
+          <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#bab5ad]">
+            <span
+              className="inline-block h-2 w-2 rounded-xs border border-[#56524c] bg-[#f0ece6]"
+              aria-hidden="true"
+            />
             White
           </span>
           <span className="mt-0.5 text-xl font-bold tabular-nums text-[#f0ece6]">
             {summary.whiteAccuracy.toFixed(1)}%
+          </span>
+          <span
+            data-testid="match-elo-white"
+            className="mt-0.5 text-[11px] font-medium tabular-nums text-[#bab5ad]"
+          >
+            Est. {matchElo.whiteMatchElo} Elo
           </span>
         </div>
 
@@ -87,13 +127,45 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
               : 'border-[#312e2b] bg-[#1f1e1c]/70 opacity-75'
           }`}
         >
-          <span className="text-[11px] font-medium uppercase tracking-wide text-[#bab5ad]">
+          <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-[#bab5ad]">
+            <span
+              className="inline-block h-2 w-2 rounded-xs border border-[#56524c] bg-[#1f1e1c]"
+              aria-hidden="true"
+            />
             Black
           </span>
           <span className="mt-0.5 text-xl font-bold tabular-nums text-[#f0ece6]">
             {summary.blackAccuracy.toFixed(1)}%
           </span>
+          <span
+            data-testid="match-elo-black"
+            className="mt-0.5 text-[11px] font-medium tabular-nums text-[#bab5ad]"
+          >
+            Est. {matchElo.blackMatchElo} Elo
+          </span>
         </div>
+      </div>
+
+      {/* Relative Match Elo */}
+      <div
+        data-testid="relative-match-elo"
+        className="flex flex-col gap-0.5 rounded-md border border-[#312e2b] bg-[#1f1e1c] px-2.5 py-1.5 text-xs"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-[#bab5ad]">
+            <Gauge className="h-3.5 w-3.5 shrink-0 text-[#81b64c]" aria-hidden="true" />
+            Relative Match Elo
+          </span>
+          <span className="font-semibold tabular-nums text-[#f0ece6]">
+            {formatRelativeSideDelta(matchElo.relativeDiff)}
+          </span>
+        </div>
+        {matchElo.preGameDiff !== null ? (
+          <div className="flex items-center justify-between text-[11px] text-[#9b958d]">
+            <span>Pre-game:</span>
+            <span className="tabular-nums">{formatRelativeSideDelta(matchElo.preGameDiff)}</span>
+          </div>
+        ) : null}
       </div>
 
       {/* Opening */}

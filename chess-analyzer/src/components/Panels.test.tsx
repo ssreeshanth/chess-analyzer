@@ -117,6 +117,46 @@ describe('SummaryPanel', () => {
     expect(screen.getByTestId('accuracy-card-black')).toHaveAttribute('data-highlighted', 'true');
   });
 
+  it('explicitly labels White vs Black players and displays relative match Elo', () => {
+    const summary = makeSummary({
+      whiteName: 'Paul Morphy',
+      blackName: 'Duke Karl',
+      whiteElo: '2450',
+      blackElo: '1900',
+      whiteAccuracy: 94.6,
+      blackAccuracy: 76.2,
+    });
+
+    const { rerender } = render(<SummaryPanel summary={summary} analysisSide="both" />);
+
+    expect(screen.getByTestId('summary-player-white')).toHaveTextContent(/White/i);
+    expect(screen.getByTestId('summary-player-white')).toHaveTextContent(/Paul Morphy/);
+    expect(screen.getByTestId('summary-player-black')).toHaveTextContent(/Black/i);
+    expect(screen.getByTestId('summary-player-black')).toHaveTextContent(/Duke Karl/);
+
+    const whiteMatchElo = screen.getByTestId('match-elo-white');
+    const blackMatchElo = screen.getByTestId('match-elo-black');
+    const relativeMatchElo = screen.getByTestId('relative-match-elo');
+    expect(whiteMatchElo).toHaveTextContent(/\d{3,4}/);
+    expect(blackMatchElo).toHaveTextContent(/\d{3,4}/);
+    expect(relativeMatchElo).toHaveTextContent(/Relative Match Elo/i);
+    expect(relativeMatchElo).toHaveTextContent(/White \+\d+/i);
+    expect(relativeMatchElo).toHaveTextContent(/Pre-game:\s*White \+550/i);
+
+    rerender(
+      <SummaryPanel
+        summary={makeSummary({
+          whiteElo: undefined,
+          blackElo: undefined,
+          whiteAccuracy: 80,
+          blackAccuracy: 92,
+        })}
+        analysisSide="both"
+      />,
+    );
+    expect(screen.getByTestId('relative-match-elo')).toHaveTextContent(/Black \+\d+/i);
+  });
+
   it('shows only non-zero classification rows by default and toggles all 12 rows with Show all 12', () => {
     const summary = makeSummary();
     render(<SummaryPanel summary={summary} analysisSide="both" />);

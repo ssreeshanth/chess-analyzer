@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { EngineLine } from '../types/chess';
 import {
   calculateMoveAccuracy,
+  calculateRelativeMatchElo,
   classifyMove,
+  estimateMatchElo,
   expectedPointsForSide,
   expectedPointsWhite,
   isGenuineSacrifice,
@@ -475,5 +477,52 @@ describe('classifyMove (12-way priority order)', () => {
     expect(Number.isNaN(result.winProbAfter)).toBe(false);
     expect(Number.isNaN(result.whiteWinProbAfter)).toBe(false);
     expect(Number.isNaN(result.accuracy)).toBe(false);
+  });
+});
+
+describe('estimateMatchElo & calculateRelativeMatchElo', () => {
+  it('estimates higher match Elo for higher accuracy and clamps to [400, 2900]', () => {
+    const low = estimateMatchElo(50);
+    const mid = estimateMatchElo(80);
+    const high = estimateMatchElo(94);
+
+    expect(low).toBeGreaterThanOrEqual(800);
+    expect(low).toBeLessThanOrEqual(1100);
+    expect(mid).toBeGreaterThan(low);
+    expect(high).toBeGreaterThan(mid);
+    expect(high).toBeGreaterThanOrEqual(2350);
+    expect(high).toBeLessThanOrEqual(2600);
+    expect(estimateMatchElo(0)).toBe(400);
+    expect(estimateMatchElo(120)).toBeLessThanOrEqual(2900);
+  });
+
+  it('blends opponent rating when opponentElo is provided', () => {
+    const unrated = estimateMatchElo(85);
+    const vs1200 = estimateMatchElo(85, 1200);
+    const vs2400 = estimateMatchElo(85, 2400);
+
+    expect(vs1200).toBeLessThan(unrated);
+    expect(vs2400).toBeGreaterThan(vs1200);
+  });
+
+  it('computes whiteMatchElo, blackMatchElo, relativeDiff, and optional preGameDiff', () => {
+    const rated = calculateRelativeMatchElo({
+      whiteAccuracy: 94.6,
+      blackAccuracy: 76.2,
+      whiteElo: '2450',
+      blackElo: '1900',
+    });
+
+    expect(rated.whiteMatchElo).toBeGreaterThan(rated.blackMatchElo);
+    expect(rated.relativeDiff).toBe(rated.whiteMatchElo - rated.blackMatchElo);
+    expect(rated.preGameDiff).toBe(550);
+
+    const unrated = calculateRelativeMatchElo({
+      whiteAccuracy: 80,
+      blackAccuracy: 92,
+    });
+    expect(unrated.relativeDiff).toBe(unrated.whiteMatchElo - unrated.blackMatchElo);
+    expect(unrated.relativeDiff).toBeLessThan(0);
+    expect(unrated.preGameDiff).toBeNull();
   });
 });

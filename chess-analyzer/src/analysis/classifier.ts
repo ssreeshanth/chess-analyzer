@@ -68,6 +68,65 @@ export function calculateMoveAccuracy(drop: number): number {
   return Math.max(0, Math.min(100, raw));
 }
 
+export interface RelativeMatchElo {
+  whiteMatchElo: number;
+  blackMatchElo: number;
+  relativeDiff: number;
+  preGameDiff: number | null;
+}
+
+export function parseNumericElo(rawElo?: string): number | null {
+  if (!rawElo) {
+    return null;
+  }
+  const parsed = Number(rawElo.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return Math.round(parsed);
+}
+
+/**
+ * Estimates a single-game performance Elo from accuracy (0-100) and optional
+ * opponent rating, clamped to [400, 2900].
+ */
+export function estimateMatchElo(accuracy: number, opponentElo?: number): number {
+  const clampedAcc = Math.max(0, Math.min(100, accuracy));
+  const rawFromAccuracy = 400 + 2400 * Math.pow(clampedAcc / 100, 2.2);
+
+  if (opponentElo !== undefined && Number.isFinite(opponentElo) && opponentElo > 0) {
+    const anchored = opponentElo + (clampedAcc - 75) * 14;
+    const blended = 0.55 * rawFromAccuracy + 0.45 * anchored;
+    return Math.max(400, Math.min(2900, Math.round(blended)));
+  }
+
+  return Math.max(400, Math.min(2900, Math.round(rawFromAccuracy)));
+}
+
+/**
+ * Computes estimated Match Elo for both sides, their relative Match Elo delta
+ * (whiteMatchElo - blackMatchElo), and pre-game PGN rating delta when available.
+ */
+export function calculateRelativeMatchElo(params: {
+  whiteAccuracy: number;
+  blackAccuracy: number;
+  whiteElo?: string;
+  blackElo?: string;
+}): RelativeMatchElo {
+  const parsedWhite = parseNumericElo(params.whiteElo);
+  const parsedBlack = parseNumericElo(params.blackElo);
+
+  const whiteMatchElo = estimateMatchElo(params.whiteAccuracy, parsedBlack ?? undefined);
+  const blackMatchElo = estimateMatchElo(params.blackAccuracy, parsedWhite ?? undefined);
+
+  return {
+    whiteMatchElo,
+    blackMatchElo,
+    relativeDiff: whiteMatchElo - blackMatchElo,
+    preGameDiff: parsedWhite !== null && parsedBlack !== null ? parsedWhite - parsedBlack : null,
+  };
+}
+
 function getCaptureOrder(move: { piece: PieceSymbol }): number {
   return move.piece === 'k' ? 100 : PIECE_VALUES[move.piece];
 }
