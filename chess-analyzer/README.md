@@ -1,32 +1,21 @@
-# React + TypeScript + Vite
+# Chess Analyzer (`chess-analyzer`)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Client-side Chess.com-style Game Review & Analyzer built with React 19, TypeScript, Vite 8, Tailwind CSS v4, `chess.js`, `react-chessboard`, Recharts, and single-threaded Stockfish 19 WASM.
 
-Currently, two official plugins are available:
+See the root [README.md](../README.md) for the full feature list, architecture, and security notes.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Quick Commands
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev       # Start dev server at http://localhost:5173
+npm test          # Run Vitest suite (14 test files, 139 tests)
+npm run build     # Type-check (tsc -b) and build production bundle
+npm run lint      # Run oxlint
+npm run preview   # Preview production dist/ locally
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Key Implementation Details
+
+- **No COOP/COEP Required:** Uses single-threaded `public/stockfish/stockfish.js` + `stockfish.wasm` (with Blob-URL hash fallback) so it runs cleanly on standard static hosts and Vite dev servers.
+- **Production Bundle Splitting:** Lazy-loads `ImportModal` and `EvalGraph` via `React.lazy` and splits `react-vendor`, `chess-vendor`, and `recharts-vendor` chunks in [vite.config.ts](./vite.config.ts).
