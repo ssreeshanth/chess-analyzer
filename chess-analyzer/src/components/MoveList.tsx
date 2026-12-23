@@ -4,6 +4,7 @@ import {
   getClassificationBadgeTextColor,
   type PlyAnalysis,
 } from '../types/chess';
+import { scrollChildIntoContainer } from './scrollUtils';
 
 export interface MoveListProps {
   plies: PlyAnalysis[];
@@ -37,7 +38,7 @@ function groupPliesIntoRows(plies: PlyAnalysis[]): MoveRow[] {
 
 /**
  * Compact 2-column White/Black move table with colored classification pills,
- * active move highlighting, optional masking for Practice Mistakes, and auto-scroll.
+ * active move highlighting, optional masking for Practice Mistakes, and internal-only auto-scroll.
  */
 export function MoveList({
   plies,
@@ -45,12 +46,13 @@ export function MoveList({
   onSelectPly,
   maskedPlyIndex = null,
 }: MoveListProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
   const rows = useMemo(() => groupPliesIntoRows(plies), [plies]);
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView?.({ block: 'nearest' });
+    scrollChildIntoContainer(containerRef.current, activeRef.current);
   }, [currentPlyIndex]);
 
   if (plies.length === 0) {
@@ -105,6 +107,7 @@ export function MoveList({
 
   return (
     <div
+      ref={containerRef}
       className="max-h-80 overflow-y-auto rounded-lg border border-[#312e2b] bg-[#262421] p-1.5"
       data-testid="move-list"
     >

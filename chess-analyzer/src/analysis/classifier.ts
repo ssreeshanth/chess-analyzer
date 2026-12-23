@@ -86,21 +86,94 @@ export function parseNumericElo(rawElo?: string): number | null {
   return Math.round(parsed);
 }
 
-/**
- * Estimates a single-game performance Elo from accuracy (0-100) and optional
- * opponent rating, clamped to [400, 2900].
- */
-export function estimateMatchElo(accuracy: number, opponentElo?: number): number {
-  const clampedAcc = Math.max(0, Math.min(100, accuracy));
-  const rawFromAccuracy = 400 + 2400 * Math.pow(clampedAcc / 100, 2.2);
+export interface MatchEloContext {
+  ownElo?: number;
+  opponentElo?: number;
+  outcome?: 'win' | 'loss' | 'draw';
+}
 
-  if (opponentElo !== undefined && Number.isFinite(opponentElo) && opponentElo > 0) {
-    const anchored = opponentElo + (clampedAcc - 75) * 14;
-    const blended = 0.55 * rawFromAccuracy + 0.45 * anchored;
-    return Math.max(400, Math.min(2900, Math.round(blended)));
+const ACC_ELO_BENCHMARKS: ReadonlyArray<readonly [number, number]> = [
+  [0, 100],
+  [40, 250],
+  [53, 400],
+  [64, 800],
+  [74, 1200],
+  [81.5, 1600],
+  [87, 2000],
+  [91.5, 2400],
+  [95.5, 2800],
+  [98.5, 3000],
+  [100, 3200],
+];
+
+function interpolatePiecewise(
+  x: number,
+  points: ReadonlyArray<readonly [number, number]>,
+  reverse = false,
+): number {
+  const getX = (pt: readonly [number, number]) => (reverse ? pt[1] : pt[0]);
+  const getY = (pt: readonly [number, number]) => (reverse ? pt[0] : pt[1]);
+
+  if (x <= getX(points[0])) {
+    return getY(points[0]);
+  }
+  const last = points[points.length - 1];
+  if (x >= getX(last)) {
+    return getY(last);
+  }
+  for (let i = 1; i < points.length; i++) {
+    const x0 = getX(points[i - 1]);
+    const x1 = getX(points[i]);
+    if (x <= x1) {
+      const t = x1 === x0 ? 0 : (x - x0) / (x1 - x0);
+      return getY(points[i - 1]) + t * (getY(points[i]) - getY(points[i - 1]));
+    }
+  }
+  return getY(last);
+}
+
+/**
+ * Estimates a Chess.com-style single-game rating from accuracy (0-100),
+ * optionally anchored to the player/opponent pre-game Elo and game outcome.
+ */
+export function estimateMatchElo(
+  accuracy: number,
+  context?: number | MatchEloContext,
+): number {
+  const clampedAcc = Math.max(0, Math.min(100, accuracy));
+  const ctx: MatchEloContext =
+    typeof context === 'number' ? { opponentElo: context } : (context ?? {});
+
+  const curveElo = interpolatePiecewise(clampedAcc, ACC_ELO_BENCHMARKS, false);
+  const hasRatedAnchor =
+    (ctx.ownElo !== undefined && Number.isFinite(ctx.ownElo) && ctx.ownElo > 0) ||
+    (ctx.opponentElo !== undefined && Number.isFinite(ctx.opponentElo) && ctx.opponentElo > 0);
+
+  const outcomeBonus =
+    ctx.outcome === 'win'
+      ? hasRatedAnchor
+        ? 75
+        : 50
+      : ctx.outcome === 'loss'
+        ? hasRatedAnchor
+          ? -75
+          : -50
+        : 0;
+
+  if (hasRatedAnchor) {
+    const validOwn = ctx.ownElo && ctx.ownElo > 0 ? ctx.ownElo : null;
+    const validOpp = ctx.opponentElo && ctx.opponentElo > 0 ? ctx.opponentElo : null;
+    const anchorElo =
+      validOwn !== null && validOpp !== null
+        ? (validOwn + validOpp) / 2
+        : (validOpp ?? validOwn ?? 1500);
+    const expectedAcc = interpolatePiecewise(anchorElo, ACC_ELO_BENCHMARKS, true);
+    const perfFromAnchor = anchorElo + (clampedAcc - expectedAcc) * 26 + outcomeBonus;
+    const blended = 0.8 * perfFromAnchor + 0.2 * (curveElo + outcomeBonus);
+    return Math.max(100, Math.min(3200, Math.round(blended)));
   }
 
-  return Math.max(400, Math.min(2900, Math.round(rawFromAccuracy)));
+  return Math.max(100, Math.min(3200, Math.round(curveElo + outcomeBonus)));
 }
 
 /**
@@ -112,12 +185,38 @@ export function calculateRelativeMatchElo(params: {
   blackAccuracy: number;
   whiteElo?: string;
   blackElo?: string;
+  result?: string;
 }): RelativeMatchElo {
   const parsedWhite = parseNumericElo(params.whiteElo);
   const parsedBlack = parseNumericElo(params.blackElo);
 
-  const whiteMatchElo = estimateMatchElo(params.whiteAccuracy, parsedBlack ?? undefined);
-  const blackMatchElo = estimateMatchElo(params.blackAccuracy, parsedWhite ?? undefined);
+  const whiteOutcome: MatchEloContext['outcome'] =
+    params.result === '1-0'
+      ? 'win'
+      : params.result === '0-1'
+        ? 'loss'
+        : params.result === '1/2-1/2'
+          ? 'draw'
+          : undefined;
+  const blackOutcome: MatchEloContext['outcome'] =
+    params.result === '0-1'
+      ? 'win'
+      : params.result === '1-0'
+        ? 'loss'
+        : params.result === '1/2-1/2'
+          ? 'draw'
+          : undefined;
+
+  const whiteMatchElo = estimateMatchElo(params.whiteAccuracy, {
+    ownElo: parsedWhite ?? undefined,
+    opponentElo: parsedBlack ?? undefined,
+    outcome: whiteOutcome,
+  });
+  const blackMatchElo = estimateMatchElo(params.blackAccuracy, {
+    ownElo: parsedBlack ?? undefined,
+    opponentElo: parsedWhite ?? undefined,
+    outcome: blackOutcome,
+  });
 
   return {
     whiteMatchElo,

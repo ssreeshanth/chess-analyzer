@@ -481,28 +481,36 @@ describe('classifyMove (12-way priority order)', () => {
 });
 
 describe('estimateMatchElo & calculateRelativeMatchElo', () => {
-  it('estimates higher match Elo for higher accuracy and clamps to [400, 2900]', () => {
-    const low = estimateMatchElo(50);
+  it('estimates higher match Elo for higher accuracy and clamps to [100, 3200]', () => {
+    const low = estimateMatchElo(53);
     const mid = estimateMatchElo(80);
     const high = estimateMatchElo(94);
 
-    expect(low).toBeGreaterThanOrEqual(800);
-    expect(low).toBeLessThanOrEqual(1100);
-    expect(mid).toBeGreaterThan(low);
-    expect(high).toBeGreaterThan(mid);
-    expect(high).toBeGreaterThanOrEqual(2350);
-    expect(high).toBeLessThanOrEqual(2600);
-    expect(estimateMatchElo(0)).toBe(400);
-    expect(estimateMatchElo(120)).toBeLessThanOrEqual(2900);
+    expect(low).toBeGreaterThanOrEqual(350);
+    expect(low).toBeLessThanOrEqual(500);
+    expect(mid).toBeGreaterThan(1400);
+    expect(mid).toBeLessThan(1650);
+    expect(high).toBeGreaterThanOrEqual(2500);
+    expect(high).toBeLessThanOrEqual(2750);
+    expect(estimateMatchElo(0)).toBe(100);
+    expect(estimateMatchElo(120)).toBeLessThanOrEqual(3200);
   });
 
-  it('blends opponent rating when opponentElo is provided', () => {
-    const unrated = estimateMatchElo(85);
-    const vs1200 = estimateMatchElo(85, 1200);
-    const vs2400 = estimateMatchElo(85, 2400);
+  it('anchors rated games around player/opponent ratings like Chess.com Game Rating', () => {
+    // 1000 vs 1000: 83% win should land ~1350-1650 (not 2000+)
+    const u1000Win = estimateMatchElo(83, { ownElo: 1000, opponentElo: 1000, outcome: 'win' });
+    expect(u1000Win).toBeGreaterThanOrEqual(1350);
+    expect(u1000Win).toBeLessThanOrEqual(1650);
 
-    expect(vs1200).toBeLessThan(unrated);
-    expect(vs2400).toBeGreaterThan(vs1200);
+    // 1500 vs 1500: 78% draw should land near ~1350-1550
+    const u1500Draw = estimateMatchElo(78, { ownElo: 1500, opponentElo: 1500, outcome: 'draw' });
+    expect(u1500Draw).toBeGreaterThanOrEqual(1350);
+    expect(u1500Draw).toBeLessThanOrEqual(1550);
+
+    // 1200 vs 1200: 92% win should land ~1800-2050 (anchored, not 2600)
+    const u1200Great = estimateMatchElo(92, { ownElo: 1200, opponentElo: 1200, outcome: 'win' });
+    expect(u1200Great).toBeGreaterThanOrEqual(1800);
+    expect(u1200Great).toBeLessThanOrEqual(2050);
   });
 
   it('computes whiteMatchElo, blackMatchElo, relativeDiff, and optional preGameDiff', () => {
@@ -511,6 +519,7 @@ describe('estimateMatchElo & calculateRelativeMatchElo', () => {
       blackAccuracy: 76.2,
       whiteElo: '2450',
       blackElo: '1900',
+      result: '1-0',
     });
 
     expect(rated.whiteMatchElo).toBeGreaterThan(rated.blackMatchElo);
@@ -520,6 +529,7 @@ describe('estimateMatchElo & calculateRelativeMatchElo', () => {
     const unrated = calculateRelativeMatchElo({
       whiteAccuracy: 80,
       blackAccuracy: 92,
+      result: '0-1',
     });
     expect(unrated.relativeDiff).toBe(unrated.whiteMatchElo - unrated.blackMatchElo);
     expect(unrated.relativeDiff).toBeLessThan(0);

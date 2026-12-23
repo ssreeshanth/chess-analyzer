@@ -182,6 +182,27 @@ describe('SummaryPanel', () => {
       'true',
     );
   });
+
+  it('invokes onSelectClassification when clicking a classification count or row', () => {
+    const summary = makeSummary();
+    const onSelectClassification = vi.fn();
+    render(
+      <SummaryPanel
+        summary={summary}
+        analysisSide="both"
+        onSelectClassification={onSelectClassification}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /jump to white brilliant/i }));
+    expect(onSelectClassification).toHaveBeenCalledWith('brilliant', 'w');
+
+    fireEvent.click(screen.getByRole('button', { name: /jump to black blunder/i }));
+    expect(onSelectClassification).toHaveBeenCalledWith('blunder', 'b');
+
+    fireEvent.click(screen.getByRole('button', { name: /jump to any best/i }));
+    expect(onSelectClassification).toHaveBeenCalledWith('best');
+  });
 });
 
 describe('MoveList', () => {
@@ -222,6 +243,28 @@ describe('MoveList', () => {
 
     fireEvent.click(qh5Button);
     expect(onSelectPly).toHaveBeenCalledWith(3);
+  });
+
+  it('does not call window-scrolling scrollIntoView when currentPlyIndex changes', () => {
+    const scrollIntoViewSpy = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+
+    try {
+      const plies: PlyAnalysis[] = [
+        makePly({ ply: 1, moveNumber: 1, moveSan: 'e4', color: 'w', classification: 'book' }),
+        makePly({ ply: 2, moveNumber: 1, moveSan: 'e5', color: 'b', classification: 'best' }),
+      ];
+
+      const { rerender } = render(
+        <MoveList plies={plies} currentPlyIndex={1} onSelectPly={vi.fn()} />,
+      );
+      rerender(<MoveList plies={plies} currentPlyIndex={2} onSelectPly={vi.fn()} />);
+
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
   });
 
   it('masks the move text and badge as ? when maskedPlyIndex matches ply', () => {

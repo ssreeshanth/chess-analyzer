@@ -422,4 +422,54 @@ describe('App', () => {
     expect(screen.getByTestId('match-elo-white')).toHaveTextContent(/\d{3,4}/);
     expect(screen.getByTestId('match-elo-black')).toHaveTextContent(/\d{3,4}/);
   });
+
+  it('jumps to matching blunder/mistake/move when clicking classification counts in SummaryPanel and never calls scrollIntoView', async () => {
+    const scrollIntoViewSpy = vi.fn();
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewSpy;
+
+    try {
+      const evals = [
+        [line('e2e4', 20)],
+        [line('c7c5', 20)],
+        [line('d2d4', 400)], // 1...e5 drops ~29.5 -> blunder (and sets opponentJustBlundered)
+        [line('b8c6', 20)],  // 2. Nf3 drops ~29.5 -> blunder
+        [line('d2d4', 20)],  // 2...Nc6 -> best
+      ];
+      let idx = 0;
+      mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+      fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+        target: {
+          value: `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`,
+        },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+
+      fireEvent.keyDown(window, { key: 'ArrowRight' });
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /review game/i })).toBeInTheDocument();
+        expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+      });
+
+      // Click White Miss count -> jumps directly to 2. Nf3 (ply 3)
+      fireEvent.click(screen.getByRole('button', { name: /jump to white miss/i }));
+      expect(screen.getByRole('button', { name: /Nf3/i })).toHaveAttribute('aria-current', 'step');
+      expect(screen.getByTestId('move-commentary')).toHaveTextContent('2. Nf3');
+
+      // Click Black Blunder count -> jumps directly to 1...e5 (ply 2)
+      fireEvent.click(screen.getByRole('button', { name: /jump to black blunder/i }));
+      expect(screen.getByRole('button', { name: /e5/i })).toHaveAttribute('aria-current', 'step');
+      expect(screen.getByTestId('move-commentary')).toHaveTextContent('1... e5');
+
+      expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
 });

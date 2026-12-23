@@ -7,11 +7,13 @@ import {
   getClassificationBadgeTextColor,
   type AnalysisSide,
   type GameReviewSummary,
+  type MoveClassification,
 } from '../types/chess';
 
 export interface SummaryPanelProps {
   summary: GameReviewSummary | null;
   analysisSide: AnalysisSide;
+  onSelectClassification?: (classification: MoveClassification, side?: 'w' | 'b') => void;
 }
 
 function formatRelativeSideDelta(diff: number): string {
@@ -25,7 +27,11 @@ function formatRelativeSideDelta(diff: number): string {
  * Displays post-review accuracy cards, explicit White/Black player metadata,
  * relative match Elo estimates, opening name, and the 12-classification breakdown.
  */
-export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
+export function SummaryPanel({
+  summary,
+  analysisSide,
+  onSelectClassification,
+}: SummaryPanelProps) {
   const [showAll, setShowAll] = useState(false);
 
   if (!summary) {
@@ -46,6 +52,7 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
     blackAccuracy: summary.blackAccuracy,
     whiteElo: summary.whiteElo,
     blackElo: summary.blackElo,
+    result: summary.result,
   });
 
   const visibleClassifications = CLASSIFICATION_ORDER.filter(
@@ -204,30 +211,74 @@ export function SummaryPanel({ summary, analysisSide }: SummaryPanelProps) {
           <tbody>
             {visibleClassifications.map((cls) => {
               const meta = CLASSIFICATION_META[cls];
+              const whiteCount = summary.whiteCounts[cls];
+              const blackCount = summary.blackCounts[cls];
+              const hasAny = whiteCount + blackCount > 0;
+              const labelContent = (
+                <>
+                  <span
+                    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${getClassificationBadgeTextColor(cls)}`}
+                    style={{ backgroundColor: meta.color }}
+                    aria-hidden="true"
+                  >
+                    {meta.symbol}
+                  </span>
+                  <span className="font-medium" style={{ color: meta.color }}>
+                    {meta.label}
+                  </span>
+                </>
+              );
               return (
                 <tr
                   key={cls}
                   className="border-b border-[#312e2b]/60 last:border-b-0 hover:bg-[#312e2b]/40"
                 >
-                  <td className="py-1.5 pl-1 text-left font-semibold tabular-nums text-[#f0ece6]">
-                    {summary.whiteCounts[cls]}
-                  </td>
-                  <td className="py-1.5">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <span
-                        className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${getClassificationBadgeTextColor(cls)}`}
-                        style={{ backgroundColor: meta.color }}
-                        aria-hidden="true"
+                  <td className="py-1 pl-1 text-left font-semibold tabular-nums text-[#f0ece6]">
+                    {onSelectClassification && whiteCount > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={`Jump to White ${meta.label}`}
+                        title={`Jump to White ${meta.label}`}
+                        onClick={() => onSelectClassification(cls, 'w')}
+                        className="rounded px-1.5 py-0.5 transition-colors hover:bg-[#3c3834] hover:text-white"
                       >
-                        {meta.symbol}
-                      </span>
-                      <span className="font-medium" style={{ color: meta.color }}>
-                        {meta.label}
-                      </span>
-                    </div>
+                        {whiteCount}
+                      </button>
+                    ) : (
+                      <span className="px-1.5 py-0.5">{whiteCount}</span>
+                    )}
                   </td>
-                  <td className="py-1.5 pr-1 text-right font-semibold tabular-nums text-[#f0ece6]">
-                    {summary.blackCounts[cls]}
+                  <td className="py-1">
+                    {onSelectClassification && hasAny ? (
+                      <button
+                        type="button"
+                        aria-label={`Jump to any ${meta.label}`}
+                        title={`Jump to ${meta.label}`}
+                        onClick={() => onSelectClassification(cls)}
+                        className="mx-auto flex items-center justify-center gap-1.5 rounded px-2 py-0.5 transition-colors hover:bg-[#3c3834]"
+                      >
+                        {labelContent}
+                      </button>
+                    ) : (
+                      <div className="flex items-center justify-center gap-1.5 px-2 py-0.5">
+                        {labelContent}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-1 pr-1 text-right font-semibold tabular-nums text-[#f0ece6]">
+                    {onSelectClassification && blackCount > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={`Jump to Black ${meta.label}`}
+                        title={`Jump to Black ${meta.label}`}
+                        onClick={() => onSelectClassification(cls, 'b')}
+                        className="rounded px-1.5 py-0.5 transition-colors hover:bg-[#3c3834] hover:text-white"
+                      >
+                        {blackCount}
+                      </button>
+                    ) : (
+                      <span className="px-1.5 py-0.5">{blackCount}</span>
+                    )}
                   </td>
                 </tr>
               );

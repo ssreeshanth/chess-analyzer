@@ -25,6 +25,7 @@ import { EvalBar } from './components/EvalBar';
 import { EvalGraph } from './components/EvalGraph';
 import { ImportModal } from './components/ImportModal';
 import { MoveList } from './components/MoveList';
+import { scrollChildIntoContainer } from './components/scrollUtils';
 import { SummaryPanel } from './components/SummaryPanel';
 import { StockfishWorker } from './engine/stockfishWorker';
 import {
@@ -33,6 +34,7 @@ import {
   type AnalysisSide,
   type EngineLine,
   type GameReviewSummary,
+  type MoveClassification,
 } from './types/chess';
 
 const DEFAULT_DEPTH = 14;
@@ -141,6 +143,7 @@ function App() {
 
   const workerRef = useRef<StockfishWorker | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const preReviewContainerRef = useRef<HTMLDivElement | null>(null);
   const preReviewActiveRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -276,6 +279,31 @@ function App() {
     [totalPlies, isPracticeMode, exitPractice],
   );
 
+  const handleSelectClassification = useCallback(
+    (classification: MoveClassification, side?: 'w' | 'b') => {
+      if (!summary || summary.plies.length === 0) {
+        return;
+      }
+      let matches = summary.plies.filter(
+        (ply) =>
+          ply.classification === classification && (side === undefined || ply.color === side),
+      );
+      if (side === undefined && analysisSide !== 'both') {
+        const sideMatches = matches.filter((ply) => ply.color === analysisSide);
+        if (sideMatches.length > 0) {
+          matches = sideMatches;
+        }
+      }
+      if (matches.length === 0) {
+        return;
+      }
+      const nextAfterCurrent = matches.find((ply) => ply.ply > currentPlyIndex);
+      const target = nextAfterCurrent ?? matches[0];
+      goToPly(target.ply);
+    },
+    [summary, analysisSide, currentPlyIndex, goToPly],
+  );
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (isImportOpen || event.altKey || event.ctrlKey || event.metaKey) {
@@ -313,7 +341,7 @@ function App() {
 
   useEffect(() => {
     if (!summary || summary.plies.length === 0) {
-      preReviewActiveRef.current?.scrollIntoView?.({ block: 'nearest' });
+      scrollChildIntoContainer(preReviewContainerRef.current, preReviewActiveRef.current);
     }
   }, [currentPlyIndex, summary]);
 
@@ -857,7 +885,11 @@ function App() {
               ) : null}
             </div>
 
-            <SummaryPanel summary={summary} analysisSide={analysisSide} />
+            <SummaryPanel
+              summary={summary}
+              analysisSide={analysisSide}
+              onSelectClassification={handleSelectClassification}
+            />
           </aside>
 
           {/* Center Column: EvalBar + ChessBoardPanel + Practice Controls */}
@@ -1056,6 +1088,7 @@ function App() {
               />
             ) : (
               <div
+                ref={preReviewContainerRef}
                 data-testid="pre-review-move-list"
                 className="max-h-80 overflow-y-auto rounded-lg border border-[#312e2b] bg-[#262421] p-1.5"
               >
