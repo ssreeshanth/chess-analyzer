@@ -11,6 +11,8 @@ on:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: ca app
@@ -58,3 +60,30 @@ jobs:
         with:
           name: chess-analyzer-debug-apk
           path: ca app/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Commit and push APK to repository
+        working-directory: .
+        run: |
+          cp "ca app/android/app/build/outputs/apk/debug/app-debug.apk" /tmp/chess-analyzer.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          mkdir -p apk
+          cp /tmp/chess-analyzer.apk apk/chess-analyzer.apk
+          git add apk/chess-analyzer.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(android): publish chess-analyzer.apk [skip ci]"
+            git push origin main
+          fi
+
+      - name: Publish APK to GitHub Release
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk apk/chess-analyzer.apk --clobber
+          else
+            gh release create latest-apk apk/chess-analyzer.apk --title "Chess Analyzer Android APK" --notes "Installable Android APK built automatically from main."
+          fi
