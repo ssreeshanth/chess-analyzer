@@ -137,6 +137,7 @@ export function getClassificationBadgeTextColor(
 export interface EngineLine {
   pvIndex: number; // 1 = best move, 2 = second best
   bestMoveUci: string; // e.g. "e2e4"
+  pvMoves?: string[]; // Full principal variation UCI move sequence
   scoreCp: number | null; // Centipawns normalized to White's perspective
   mateIn: number | null; // Positive = White mates, Negative = Black mates
   depth: number;

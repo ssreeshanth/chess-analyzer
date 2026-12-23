@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import {
   AlertTriangle,
+  Check,
+  Copy,
   Crown,
+  Download,
   Eye,
   Lightbulb,
   Loader2,
   Play,
   SkipForward,
+  Swords,
   Target,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -19,11 +25,12 @@ import {
   type ParsedPgnPositions,
 } from './analysis/analyzeGame';
 import { expectedPointsForSide, parseNumericElo } from './analysis/classifier';
+import { buildAnnotatedPgn } from './analysis/exportPgn';
 import { SAMPLE_GAMES } from './api/gameImport';
+import { playChessMoveSound, playPracticeSound } from './audio/chessSounds';
 import { ChessBoardPanel, type PracticePromptState } from './components/ChessBoardPanel';
 import { EvalBar } from './components/EvalBar';
-import { EvalGraph } from './components/EvalGraph';
-import { ImportModal } from './components/ImportModal';
+import { KeyMomentsStrip } from './components/KeyMomentsStrip';
 import { MoveList } from './components/MoveList';
 import { scrollChildIntoContainer } from './components/scrollUtils';
 import { SummaryPanel } from './components/SummaryPanel';
@@ -36,6 +43,13 @@ import {
   type GameReviewSummary,
   type MoveClassification,
 } from './types/chess';
+
+const EvalGraph = lazy(() =>
+  import('./components/EvalGraph').then((m) => ({ default: m.EvalGraph })),
+);
+const ImportModal = lazy(() =>
+  import('./components/ImportModal').then((m) => ({ default: m.ImportModal })),
+);
 
 const DEFAULT_DEPTH = 14;
 const DEPTH_OPTIONS = [12, 14, 16, 18] as const;
@@ -103,6 +117,82 @@ function formatUciToSan(fen: string, uci?: string): string | null {
   }
 }
 
+interface PvStep {
+  san: string;
+  from: string;
+  to: string;
+  color: 'w' | 'b';
+  fen: string;
+  moveNumber: number;
+  label: string;
+}
+
+function formatPvVariation(
+  baseFen: string,
+  pvMoves: string[],
+  maxPlies = 5,
+): PvStep[] {
+  if (!baseFen || pvMoves.length === 0) {
+    return [];
+  }
+  try {
+    const board = new Chess(baseFen);
+    const steps: PvStep[] = [];
+    for (const uci of pvMoves.slice(0, maxPlies)) {
+      if (!uci || uci.length < 4) {
+        break;
+      }
+      const moveNumber = board.moveNumber();
+      const move = board.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+      });
+      if (!move) {
+        break;
+      }
+      const label =
+        move.color === 'w'
+          ? `${moveNumber}. ${move.san}`
+          : steps.length === 0
+            ? `${moveNumber}... ${move.san}`
+            : move.san;
+      steps.push({
+        san: move.san,
+        from: move.from,
+        to: move.to,
+        color: move.color,
+        fen: board.fen(),
+        moveNumber,
+        label,
+      });
+    }
+    return steps;
+  } catch {
+    return [];
+  }
+}
+
+function buildThreatFen(fen: string): string | null {
+  try {
+    const board = new Chess(fen);
+    if (board.inCheck()) {
+      return null;
+    }
+    const parts = fen.trim().split(/\s+/);
+    if (parts.length < 4) {
+      return null;
+    }
+    parts[1] = parts[1] === 'w' ? 'b' : 'w';
+    parts[3] = '-';
+    const flippedFen = parts.join(' ');
+    new Chess(flippedFen);
+    return flippedFen;
+  } catch {
+    return null;
+  }
+}
+
 function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
@@ -142,6 +232,10 @@ function App() {
   const [analysisSide, setAnalysisSide] = useState<AnalysisSide>('both');
   const [depth, setDepth] = useState<number>(DEFAULT_DEPTH);
   const [showBestMoveArrow, setShowBestMoveArrow] = useState<boolean>(true);
+  const [showThreat, setShowThreat] = useState<boolean>(false);
+  const [threatResult, setThreatResult] = useState<{ fen: string; moveUci: string } | null>(null);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [fenCopied, setFenCopied] = useState<boolean>(false);
 
   const [summary, setSummary] = useState<GameReviewSummary | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
@@ -164,13 +258,23 @@ function App() {
   const [exploreMoves, setExploreMoves] = useState<
     Array<{ san: string; from: string; to: string; color: 'w' | 'b'; fen: string }>
   >([]);
-  const [exploreEvalLine, setExploreEvalLine] = useState<EngineLine | undefined>(undefined);
+  const [exploreEvalLines, setExploreEvalLines] = useState<EngineLine[]>([]);
 
   const workerRef = useRef<StockfishWorker | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const exploreReqIdRef = useRef<number>(0);
+  const threatReqIdRef = useRef<number>(0);
+  const copyTimeoutRef = useRef<number | null>(null);
   const preReviewContainerRef = useRef<HTMLDivElement | null>(null);
   const preReviewActiveRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -279,35 +383,88 @@ function App() {
     return undefined;
   }, [currentPly]);
 
+  const engineLinesToShow: EngineLine[] = activeExploreMove
+    ? exploreEvalLines
+    : currentPly
+      ? currentPly.evalBefore
+      : displayedPlyIndex === 0
+        ? (summary?.plies[0]?.evalBefore ?? [])
+        : [];
+  const pvBaseFen = currentPly ? currentPly.fenBefore : displayFen;
+
   const currentEvalLine: EngineLine | undefined = activeMistake
     ? activeMistake.evalBefore[0]
     : isExploring
-      ? exploreEvalLine
+      ? exploreEvalLines[0]
       : currentPly
         ? currentPlyEvalLine
         : displayedPlyIndex === 0
           ? summary?.plies[0]?.evalBefore[0]
           : undefined;
 
+  const threatMoveUci =
+    showThreat &&
+    !isAnalyzing &&
+    !activeMistake &&
+    engineStatus === 'ready' &&
+    threatResult?.fen === displayFen
+      ? threatResult.moveUci
+      : null;
+
+  useEffect(() => {
+    if (!showThreat || isAnalyzing || activeMistake || engineStatus !== 'ready') {
+      threatReqIdRef.current += 1;
+      return;
+    }
+    const worker = workerRef.current;
+    if (!worker) {
+      return;
+    }
+    const threatFen = buildThreatFen(displayFen);
+    if (!threatFen) {
+      threatReqIdRef.current += 1;
+      return;
+    }
+
+    let cancelled = false;
+    const reqId = ++threatReqIdRef.current;
+    worker
+      .evaluateFen(threatFen, Math.min(depth, 12))
+      .then((lines) => {
+        if (!cancelled && threatReqIdRef.current === reqId) {
+          const bestUci = lines[0]?.bestMoveUci;
+          setThreatResult(bestUci ? { fen: displayFen, moveUci: bestUci } : null);
+        }
+      })
+      .catch(() => {
+        // Ignore aborted or failed threat evaluations cleanly.
+      });
+
+    return () => {
+      cancelled = true;
+      threatReqIdRef.current += 1;
+    };
+  }, [showThreat, isAnalyzing, activeMistake, engineStatus, displayFen, depth]);
+
   const resetExplore = useCallback(() => {
     exploreReqIdRef.current += 1;
     setExploreMoves([]);
-    setExploreEvalLine(undefined);
+    setExploreEvalLines([]);
   }, []);
 
   const evaluateExploreFen = useCallback(
     (fen: string) => {
+      const reqId = ++exploreReqIdRef.current;
+      setExploreEvalLines([]);
       const worker = workerRef.current;
       if (!worker || engineStatus !== 'ready' || isAnalyzing) {
         return;
       }
-      const reqId = ++exploreReqIdRef.current;
-      setExploreEvalLine(undefined);
       worker
         .evaluateFen(fen, Math.min(depth, 14))
         .then((lines) => {
           if (exploreReqIdRef.current === reqId) {
-            setExploreEvalLine(lines[0]);
+            setExploreEvalLines(lines);
           }
         })
         .catch(() => {
@@ -332,13 +489,25 @@ function App() {
   const goToPly = useCallback(
     (plyIndex: number) => {
       const clamped = Math.max(0, Math.min(totalPlies, plyIndex));
+      if (clamped > 0 && clamped !== currentPlyIndex) {
+        const targetPly = summary?.plies.find((p) => p.ply === clamped);
+        const targetFrame = parsedGame.frames[clamped - 1];
+        const san = targetPly?.moveSan ?? targetFrame?.moveSan;
+        if (san) {
+          playChessMoveSound({
+            san,
+            classification: targetPly?.classification,
+            muted: isMuted,
+          });
+        }
+      }
       resetExplore();
       if (isPracticeMode) {
         exitPractice();
       }
       setCurrentPlyIndex(clamped);
     },
-    [totalPlies, isPracticeMode, exitPractice, resetExplore],
+    [totalPlies, currentPlyIndex, summary, parsedGame.frames, isMuted, isPracticeMode, exitPractice, resetExplore],
   );
 
   const handleUndoExplore = useCallback(() => {
@@ -349,7 +518,7 @@ function App() {
     setExploreMoves(nextMoves);
     if (nextMoves.length === 0) {
       exploreReqIdRef.current += 1;
-      setExploreEvalLine(undefined);
+      setExploreEvalLines([]);
     } else {
       evaluateExploreFen(nextMoves[nextMoves.length - 1].fen);
     }
@@ -370,11 +539,71 @@ function App() {
         ...prev,
         { san: move.san, from: move.from, to: move.to, color: move.color, fen: nextFen },
       ]);
+      playChessMoveSound({ san: move.san, muted: isMuted });
       evaluateExploreFen(nextFen);
       return true;
     },
-    [isAnalyzing, activeMistake, displayFen, evaluateExploreFen],
+    [isAnalyzing, activeMistake, displayFen, isMuted, evaluateExploreFen],
   );
+
+  const handleSelectPvMove = useCallback(
+    (steps: PvStep[], moveIdx: number) => {
+      if (isAnalyzing || activeMistake || moveIdx < 0 || moveIdx >= steps.length) {
+        return;
+      }
+      const slice = steps.slice(0, moveIdx + 1);
+      const lastStep = slice[slice.length - 1];
+      setExploreMoves(
+        slice.map(({ san, from, to, color, fen }) => ({
+          san,
+          from,
+          to,
+          color,
+          fen,
+        })),
+      );
+      playChessMoveSound({ san: lastStep.san, muted: isMuted });
+      evaluateExploreFen(lastStep.fen);
+    },
+    [isAnalyzing, activeMistake, isMuted, evaluateExploreFen],
+  );
+
+  const handleCopyFen = useCallback(() => {
+    if (!navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      const result = navigator.clipboard.writeText(displayFen);
+      Promise.resolve(result).catch(() => {});
+      setFenCopied(true);
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        setFenCopied(false);
+        copyTimeoutRef.current = null;
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures cleanly.
+    }
+  }, [displayFen]);
+
+  const handleExportPgn = useCallback(() => {
+    const pgnContent = buildAnnotatedPgn(rawPgn, summary?.plies ?? []);
+    const blob = new Blob([pgnContent], { type: 'application/x-chess-pgn;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeTitle = (gameTitle || 'chess-game')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    link.href = url;
+    link.download = `${safeTitle || 'chess-game'}.pgn`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }, [rawPgn, summary, gameTitle]);
 
   const handleSelectClassification = useCallback(
     (classification: MoveClassification, side?: 'w' | 'b') => {
@@ -620,6 +849,8 @@ function App() {
       if (userUci !== activeMistake.moveUci && (matchesTop || matchesCloseSecond)) {
         const bestSan =
           formatUciToSan(activeMistake.fenBefore, topLine?.bestMoveUci) ?? move.san;
+        playChessMoveSound({ san: move.san, muted: isMuted });
+        playPracticeSound('correct', isMuted);
         setPracticeSolved(true);
         setPracticeSolvedFen(board.fen());
         setPracticeRevealed(true);
@@ -632,13 +863,14 @@ function App() {
         return true;
       }
 
+      playPracticeSound('retry', isMuted);
       setPracticeFeedback({
         type: 'retry',
         message: 'Not the best move — try again or click Show Best.',
       });
       return false;
     },
-    [activeMistake, practiceSolved],
+    [activeMistake, practiceSolved, isMuted],
   );
 
   const handleShowBest = useCallback(() => {
@@ -816,6 +1048,22 @@ function App() {
               <Target className="h-3.5 w-3.5" aria-hidden="true" />
               Practice Mistakes
             </button>
+
+            {/* Mute / Unmute Toggle */}
+            <button
+              type="button"
+              aria-label={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+              aria-pressed={isMuted}
+              title={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+              onClick={() => setIsMuted((prev) => !prev)}
+              className="inline-flex items-center justify-center rounded-md border border-[#3c3834] bg-[#312e2b] p-1.5 text-[#f0ece6] transition-colors hover:bg-[#3d3935]"
+            >
+              {isMuted ? (
+                <VolumeX className="h-4 w-4 text-[#bab5ad]" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#81b64c]" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
       </header>
@@ -974,6 +1222,35 @@ function App() {
                   {parsedGame.headers.Opening}
                 </div>
               ) : null}
+              <div className="mt-2.5 flex items-center gap-1.5 border-t border-[#312e2b] pt-2">
+                <button
+                  type="button"
+                  data-testid="copy-fen-btn"
+                  onClick={handleCopyFen}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#312e2b] px-2 py-1 text-[11px] font-semibold text-[#e2ded7] transition-colors hover:bg-[#3d3935]"
+                >
+                  {fenCopied ? (
+                    <>
+                      <Check className="h-3 w-3 text-[#81b64c]" aria-hidden="true" />
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      Copy FEN
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-pgn-btn"
+                  onClick={handleExportPgn}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-[#312e2b] px-2 py-1 text-[11px] font-semibold text-[#e2ded7] transition-colors hover:bg-[#3d3935]"
+                >
+                  <Download className="h-3 w-3" aria-hidden="true" />
+                  Export PGN
+                </button>
+              </div>
             </div>
 
             <SummaryPanel
@@ -1003,8 +1280,9 @@ function App() {
                     : undefined
                 }
                 bestMoveUciOverride={
-                  isExploring ? (exploreEvalLine?.bestMoveUci ?? null) : undefined
+                  isExploring ? (exploreEvalLines[0]?.bestMoveUci ?? null) : undefined
                 }
+                threatMoveUci={threatMoveUci}
                 showBestMoveArrow={showBestMoveArrow}
                 showHintArrow={practiceRevealed && !practiceSolved}
                 practicePrompt={practicePrompt}
@@ -1112,9 +1390,9 @@ function App() {
                       Custom Variation ({activeExploreMove.color === 'w' ? 'White' : 'Black'}:{' '}
                       <span className="font-mono text-[#f0ece6]">{activeExploreMove.san}</span>)
                     </span>
-                    {exploreEvalLine ? (
+                    {exploreEvalLines[0] ? (
                       <span className="shrink-0 rounded bg-[#1f1e1c] px-2 py-0.5 font-mono text-xs font-bold text-[#f0ece6]">
-                        {formatEvalScore(exploreEvalLine)}
+                        {formatEvalScore(exploreEvalLines[0])}
                       </span>
                     ) : null}
                   </div>
@@ -1197,33 +1475,106 @@ function App() {
                   ) : null}
                 </div>
               )}
+
+              {!activeMistake && engineLinesToShow.length > 0 ? (
+                <div
+                  data-testid="engine-lines"
+                  className="mt-2.5 flex flex-col gap-1.5 border-t border-[#312e2b] pt-2"
+                >
+                  {engineLinesToShow.slice(0, 2).map((engineLine, lineIdx) => {
+                    const rawMoves =
+                      engineLine.pvMoves && engineLine.pvMoves.length > 0
+                        ? engineLine.pvMoves
+                        : engineLine.bestMoveUci
+                          ? [engineLine.bestMoveUci]
+                          : [];
+                    const steps = formatPvVariation(pvBaseFen, rawMoves);
+                    if (steps.length === 0) {
+                      return null;
+                    }
+                    return (
+                      <div
+                        key={`${engineLine.pvIndex}-${lineIdx}`}
+                        className="flex flex-wrap items-center gap-1 text-[11px]"
+                      >
+                        <span className="shrink-0 rounded bg-[#1f1e1c] px-1.5 py-0.5 font-mono font-bold text-[#f0ece6]">
+                          {formatEvalScore(engineLine)}
+                        </span>
+                        {steps.map((step, stepIdx) => (
+                          <button
+                            key={`${step.from}${step.to}-${stepIdx}`}
+                            type="button"
+                            onClick={() => handleSelectPvMove(steps, stepIdx)}
+                            className="rounded px-1 py-0.5 font-mono text-[#d6d2cb] transition-colors hover:bg-[#3c3834] hover:text-[#f0ece6]"
+                          >
+                            {step.label}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
-            {/* Evaluation Graph */}
-            <EvalGraph
-              plies={summary?.plies ?? []}
-              currentPlyIndex={displayedPlyIndex}
-              onSelectPly={goToPly}
-            />
+            {hasAnalyzedPlies && summary ? (
+              <KeyMomentsStrip
+                plies={summary.plies}
+                currentPlyIndex={displayedPlyIndex}
+                analysisSide={analysisSide}
+                onSelectPly={goToPly}
+              />
+            ) : null}
 
-            {/* Move List Header + Best-Move Arrow Toggle */}
-            <div className="flex items-center justify-between px-0.5">
+            {/* Evaluation Graph */}
+            <Suspense
+              fallback={
+                <div
+                  aria-label="Loading evaluation graph"
+                  className="h-28 w-full rounded-md border border-[#312e2b] bg-[#1f1e1c]"
+                />
+              }
+            >
+              <EvalGraph
+                plies={summary?.plies ?? []}
+                currentPlyIndex={displayedPlyIndex}
+                onSelectPly={goToPly}
+              />
+            </Suspense>
+
+            {/* Move List Header + Best-Move & Threat Arrow Toggles */}
+            <div className="flex items-center justify-between gap-2 px-0.5">
               <span className="text-xs font-semibold uppercase tracking-wide text-[#bab5ad]">
                 Moves ({totalPlies})
               </span>
-              <button
-                type="button"
-                aria-pressed={showBestMoveArrow}
-                onClick={() => setShowBestMoveArrow((prev) => !prev)}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                  showBestMoveArrow
-                    ? 'bg-[#2b3025] text-[#b6dc6b]'
-                    : 'bg-[#262421] text-[#9b958d] hover:text-[#f0ece6]'
-                }`}
-              >
-                <Eye className="h-3 w-3" aria-hidden="true" />
-                Best Arrow
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={showThreat}
+                  onClick={() => setShowThreat((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    showThreat
+                      ? 'bg-[#3c2322] text-[#ffb0a8]'
+                      : 'bg-[#262421] text-[#9b958d] hover:text-[#f0ece6]'
+                  }`}
+                >
+                  <Swords className="h-3 w-3" aria-hidden="true" />
+                  Show Threat
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showBestMoveArrow}
+                  onClick={() => setShowBestMoveArrow((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                    showBestMoveArrow
+                      ? 'bg-[#2b3025] text-[#b6dc6b]'
+                      : 'bg-[#262421] text-[#9b958d] hover:text-[#f0ece6]'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" aria-hidden="true" />
+                  Best Arrow
+                </button>
+              </div>
             </div>
 
             {/* Move List (classified once review starts/finishes, interactive raw list pre-review) */}
@@ -1289,11 +1640,15 @@ function App() {
         </div>
       </main>
 
-      <ImportModal
-        isOpen={isImportOpen}
-        onClose={() => setIsImportOpen(false)}
-        onLoadPgn={handleLoadPgn}
-      />
+      {isImportOpen ? (
+        <Suspense fallback={null}>
+          <ImportModal
+            isOpen={isImportOpen}
+            onClose={() => setIsImportOpen(false)}
+            onLoadPgn={handleLoadPgn}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

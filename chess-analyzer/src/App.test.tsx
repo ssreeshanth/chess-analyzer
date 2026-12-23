@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Chess } from 'chess.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLASSIFICATION_META, type EngineLine } from './types/chess';
@@ -26,12 +26,22 @@ vi.mock('./engine/stockfishWorker', () => ({
   },
 }));
 
+const mockPlayChessMoveSound = vi.fn();
+const mockPlayPracticeSound = vi.fn();
+
+vi.mock('./audio/chessSounds', () => ({
+  playChessMoveSound: (...args: unknown[]) => mockPlayChessMoveSound(...args),
+  playPracticeSound: (...args: unknown[]) => mockPlayPracticeSound(...args),
+}));
+
 const capturedBoardProps: {
   onPieceDrop?: (sourceSquare: string, targetSquare: string) => boolean;
   fen: string;
+  threatMoveUci?: string | null;
 } = {
   onPieceDrop: undefined,
   fen: '',
+  threatMoveUci: null,
 };
 
 vi.mock('./components/ChessBoardPanel', async (importOriginal) => {
@@ -41,6 +51,7 @@ vi.mock('./components/ChessBoardPanel', async (importOriginal) => {
     ChessBoardPanel: (props: import('./components/ChessBoardPanel').ChessBoardPanelProps) => {
       capturedBoardProps.onPieceDrop = props.onPieceDrop;
       capturedBoardProps.fen = props.fen;
+      capturedBoardProps.threatMoveUci = props.threatMoveUci;
       return <actual.ChessBoardPanel {...props} />;
     },
   };
@@ -48,8 +59,23 @@ vi.mock('./components/ChessBoardPanel', async (importOriginal) => {
 
 import App from './App';
 
-function line(bestMoveUci: string, scoreCp: number | null, mateIn: number | null = null, pvIndex = 1): EngineLine {
-  return { pvIndex, bestMoveUci, scoreCp, mateIn, depth: 14 };
+function line(
+  bestMoveUci: string,
+  scoreCp: number | null,
+  mateIn: number | null = null,
+  pvIndex = 1,
+  pvMoves?: string[],
+): EngineLine {
+  return { pvIndex, bestMoveUci, pvMoves, scoreCp, mateIn, depth: 14 };
+}
+
+async function openImportAndLoadPgn(pgn: string) {
+  fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+  await screen.findByRole('dialog');
+  fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+    target: { value: pgn },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
 }
 
 beforeEach(() => {
@@ -169,13 +195,7 @@ describe('App', () => {
     render(<App />);
 
     // Import short PGN via ImportModal
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: {
-        value: `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`,
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(`[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`);
 
     expect(screen.getByText('Alice vs Bob')).toBeInTheDocument();
     expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/Alice/);
@@ -190,7 +210,7 @@ describe('App', () => {
     });
 
     // Step to ply 2 (Black's 1...e5 mistake) and verify commentary card.
-    fireEvent.click(screen.getByRole('button', { name: /e5/i }));
+    fireEvent.click(within(screen.getByTestId('move-list')).getByRole('button', { name: /e5/i }));
     const commentary = screen.getByTestId('move-commentary');
     expect(commentary).toHaveTextContent(CLASSIFICATION_META.mistake.description);
     expect(commentary).toHaveTextContent('+2.2');
@@ -267,11 +287,7 @@ describe('App', () => {
     mockEvaluateFen.mockImplementation(async () => cleanEvals[Math.min(idx++, cleanEvals.length - 1)]);
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: { value: `[White "P1"]\n[Black "P2"]\n[Result "*"]\n\n1. e4 e5 *` },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(`[White "P1"]\n[Black "P2"]\n[Result "*"]\n\n1. e4 e5 *`);
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
 
     await waitFor(() => {
@@ -296,13 +312,9 @@ describe('App', () => {
     render(<App />);
 
     // 1. White delivers checkmate (Scholar's Mate: 4. Qxf7#)
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: {
-        value: `[White "White"]\n[Black "Black"]\n[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0`,
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(
+      `[White "White"]\n[Black "Black"]\n[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0`,
+    );
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
 
     await waitFor(() => {
@@ -321,13 +333,9 @@ describe('App', () => {
     expect(whiteMateCommentary).toHaveTextContent('+M1');
 
     // 2. Black delivers checkmate (Fool's Mate: 2...Qh4#)
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: {
-        value: `[White "White"]\n[Black "Black"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1`,
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(
+      `[White "White"]\n[Black "Black"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1`,
+    );
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
 
     await waitFor(() => {
@@ -384,11 +392,7 @@ describe('App', () => {
     mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: { value: `[White "W"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *` },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(`[White "W"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *`);
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
 
     await waitFor(() => {
@@ -416,13 +420,9 @@ describe('App', () => {
     mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
 
     render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: {
-        value: `[White "Alice"]\n[Black "Bob"]\n[WhiteElo "1850"]\n[BlackElo "1700"]\n[Result "*"]\n\n1. e4 e5 *`,
-      },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(
+      `[White "Alice"]\n[Black "Bob"]\n[WhiteElo "1850"]\n[BlackElo "1700"]\n[Result "*"]\n\n1. e4 e5 *`,
+    );
 
     expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/White/i);
     expect(screen.getByTestId('loaded-player-white')).toHaveTextContent(/Alice/);
@@ -460,13 +460,9 @@ describe('App', () => {
       mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
 
       render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-      fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-        target: {
-          value: `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`,
-        },
-      });
-      fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+      await openImportAndLoadPgn(
+        `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`,
+      );
 
       fireEvent.keyDown(window, { key: 'ArrowRight' });
       expect(scrollIntoViewSpy).not.toHaveBeenCalled();
@@ -479,12 +475,12 @@ describe('App', () => {
 
       // Click White Miss count -> jumps directly to 2. Nf3 (ply 3)
       fireEvent.click(screen.getByRole('button', { name: /jump to white miss/i }));
-      expect(screen.getByRole('button', { name: /Nf3/i })).toHaveAttribute('aria-current', 'step');
+      expect(within(screen.getByTestId('move-list')).getByRole('button', { name: /Nf3/i })).toHaveAttribute('aria-current', 'step');
       expect(screen.getByTestId('move-commentary')).toHaveTextContent('2. Nf3');
 
       // Click Black Blunder count -> jumps directly to 1...e5 (ply 2)
       fireEvent.click(screen.getByRole('button', { name: /jump to black blunder/i }));
-      expect(screen.getByRole('button', { name: /e5/i })).toHaveAttribute('aria-current', 'step');
+      expect(within(screen.getByTestId('move-list')).getByRole('button', { name: /e5/i })).toHaveAttribute('aria-current', 'step');
       expect(screen.getByTestId('move-commentary')).toHaveTextContent('1... e5');
 
       expect(scrollIntoViewSpy).not.toHaveBeenCalled();
@@ -502,11 +498,7 @@ describe('App', () => {
     });
 
     // Load short game 1. e4 e5 and review
-    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
-    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
-      target: { value: `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *` },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    await openImportAndLoadPgn(`[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *`);
     fireEvent.click(screen.getByRole('button', { name: /review game/i }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /review game/i })).toBeInTheDocument();
@@ -546,5 +538,280 @@ describe('App', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /back to game/i }));
     expect(screen.queryByTestId('explore-banner')).not.toBeInTheDocument();
+  });
+
+  it('displays top 2 engine PV lines and replays clicked PV moves into exploration mode', async () => {
+    const startLines = [
+      line('e2e4', 40, null, 1, ['e2e4', 'e7e5', 'g1f3']),
+      line('d2d4', 15, null, 2, ['d2d4', 'd7d5']),
+    ];
+    const ply1Lines = [
+      line('c7c5', 20, null, 1, ['c7c5', 'g1f3']),
+      line('e7e5', null, 2, 2), // no pvMoves -> fallback to bestMoveUci
+    ];
+    const ply2Lines = [line('g1f3', 20, null, 1, ['g1f3'])];
+    const exploreFollowUpLines = [
+      line('b8c6', 30, null, 1, ['b8c6', 'f1b5']),
+      line('g8f6', 10, null, 2, ['g8f6']),
+    ];
+
+    let call = 0;
+    mockEvaluateFen.mockImplementation(async () => {
+      call += 1;
+      if (call === 1) return startLines;
+      if (call === 2) return ply1Lines;
+      if (call === 3) return ply2Lines;
+      return exploreFollowUpLines;
+    });
+
+    render(<App />);
+    await waitFor(() => expect(mockInit).toHaveBeenCalledTimes(1));
+
+    await openImportAndLoadPgn(`[White "W"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 *`);
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    // At start (ply 0): shows top 2 lines for starting position
+    const engineLinesStart = screen.getByTestId('engine-lines');
+    expect(engineLinesStart).toHaveTextContent('+0.4');
+    expect(engineLinesStart).toHaveTextContent('+0.1');
+    expect(engineLinesStart).toHaveTextContent('1. e4');
+    expect(engineLinesStart).toHaveTextContent('Nf3');
+    expect(engineLinesStart).toHaveTextContent('1. d4');
+
+    // Navigate to ply 2 (1... e5): shows ply 2 evalBefore (ply1Lines with +M2 fallback on line 2)
+    fireEvent.click(within(screen.getByTestId('move-list')).getByRole('button', { name: /e5/i }));
+    const engineLinesPly2 = screen.getByTestId('engine-lines');
+    expect(engineLinesPly2).toHaveTextContent('+M2');
+    expect(engineLinesPly2).toHaveTextContent('1... c5');
+    expect(engineLinesPly2).toHaveTextContent('Nf3');
+
+    // Click move index 1 ("Nf3") in line 1 -> plays 1...c5 2. Nf3 from currentPly.fenBefore
+    const callsBeforeClick = mockEvaluateFen.mock.calls.length;
+    fireEvent.click(within(engineLinesPly2).getByRole('button', { name: /Nf3/i }));
+
+    expect(screen.getByTestId('explore-banner')).toHaveTextContent('c5 Nf3');
+    const expectedBoard = new Chess();
+    expectedBoard.move('e4');
+    expectedBoard.move('c5');
+    expectedBoard.move('Nf3');
+    expect(capturedBoardProps.fen).toBe(expectedBoard.fen());
+
+    await waitFor(() => {
+      expect(mockEvaluateFen.mock.calls.length).toBeGreaterThan(callsBeforeClick);
+    });
+    expect(mockEvaluateFen.mock.calls.at(-1)?.[0]).toBe(expectedBoard.fen());
+
+    // Now exploring -> engine-lines updates to exploreEvalLines (with Nc6 / Nf6)
+    await waitFor(() => {
+      expect(screen.getByTestId('engine-lines')).toHaveTextContent('2... Nc6');
+    });
+
+    // Click move index 1 ("Bb5") on exploreEvalLines -> plays 2...Nc6 3. Bb5 from displayFen
+    fireEvent.click(within(screen.getByTestId('engine-lines')).getByRole('button', { name: /Bb5/i }));
+    expectedBoard.move('Nc6');
+    expectedBoard.move('Bb5');
+    expect(capturedBoardProps.fen).toBe(expectedBoard.fen());
+    expect(screen.getByTestId('explore-banner')).toHaveTextContent('Nc6 Bb5');
+  });
+
+  it('supports Mute/Unmute sound toggle and triggers move and practice sounds', async () => {
+    const evals = [
+      [line('e2e4', 20)],
+      [line('c7c5', 20)],
+      [line('d2d4', 220)], // 1...e5 -> mistake
+      [line('b8c6', 20)],
+      [line('d2d4', 20)],
+    ];
+    let idx = 0;
+    mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+    render(<App />);
+    await openImportAndLoadPgn(`[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *`);
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    const muteBtn = screen.getByRole('button', { name: /mute sounds/i });
+    expect(muteBtn).toBeInTheDocument();
+
+    // Navigating via goToPly triggers playChessMoveSound when ply > 0 and changed
+    mockPlayChessMoveSound.mockClear();
+    fireEvent.click(within(screen.getByTestId('move-list')).getByRole('button', { name: /e4/i }));
+    expect(mockPlayChessMoveSound).toHaveBeenCalledWith(
+      expect.objectContaining({ san: 'e4', muted: false }),
+    );
+
+    // Clicking same ply again does not re-trigger
+    mockPlayChessMoveSound.mockClear();
+    fireEvent.click(within(screen.getByTestId('move-list')).getByRole('button', { name: /e4/i }));
+    expect(mockPlayChessMoveSound).not.toHaveBeenCalled();
+
+    // Explore drop triggers playChessMoveSound
+    await act(async () => {
+      capturedBoardProps.onPieceDrop?.('c7', 'c5');
+    });
+    expect(mockPlayChessMoveSound).toHaveBeenCalledWith(
+      expect.objectContaining({ san: 'c5', muted: false }),
+    );
+
+    // Practice drop triggers retry sound on wrong move and correct sound on best move
+    fireEvent.click(screen.getByRole('button', { name: /^white$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /practice mistakes/i }));
+    mockPlayChessMoveSound.mockClear();
+    mockPlayPracticeSound.mockClear();
+
+    await act(async () => {
+      capturedBoardProps.onPieceDrop?.('a2', 'a3');
+    });
+    expect(mockPlayPracticeSound).toHaveBeenCalledWith('retry', false);
+
+    await act(async () => {
+      capturedBoardProps.onPieceDrop?.('d2', 'd4');
+    });
+    expect(mockPlayChessMoveSound).toHaveBeenCalledWith(
+      expect.objectContaining({ san: 'd4', muted: false }),
+    );
+    expect(mockPlayPracticeSound).toHaveBeenCalledWith('correct', false);
+
+    // Toggle Mute -> passes muted: true
+    fireEvent.click(muteBtn);
+    expect(screen.getByRole('button', { name: /unmute sounds/i })).toBeInTheDocument();
+    mockPlayChessMoveSound.mockClear();
+    fireEvent.click(within(screen.getByTestId('move-list')).getByRole('button', { name: /e5/i }));
+    expect(mockPlayChessMoveSound).toHaveBeenCalledWith(
+      expect.objectContaining({ san: 'e5', muted: true }),
+    );
+  });
+
+  it('copies current FEN and exports annotated PGN cleanly', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-pgn-url');
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      const evals = [[line('e2e4', 20)], [line('e7e5', 25)], [line('g1f3', 20)]];
+      let idx = 0;
+      mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+      render(<App />);
+      await openImportAndLoadPgn(`[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *`);
+
+      // Navigate to ply 1 and copy FEN
+      fireEvent.click(screen.getByRole('button', { name: /^e4$/i }));
+      const copyBtn = screen.getByTestId('copy-fen-btn');
+      fireEvent.click(copyBtn);
+
+      const boardAfterE4 = new Chess();
+      boardAfterE4.move('e4');
+      expect(writeText).toHaveBeenCalledWith(boardAfterE4.fen());
+      expect(copyBtn).toHaveTextContent(/Copied!/i);
+
+      // Review and export annotated PGN
+      fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+      await waitFor(() => {
+        expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+      });
+
+      const exportBtn = screen.getByTestId('export-pgn-btn');
+      fireEvent.click(exportBtn);
+
+      expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+      const blobArg = createObjectURLSpy.mock.calls[0][0] as Blob;
+      expect(blobArg).toBeInstanceOf(Blob);
+      const exportedText = await blobArg.text();
+      expect(exportedText).toContain('[White "Alice"]');
+      expect(exportedText).toContain('1. e4');
+      expect(exportedText).toContain('{[%eval +0.25]}');
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+      anchorClickSpy.mockRestore();
+    }
+  });
+
+  it('toggles Show Threat to evaluate null-move FEN (skipping when in check) and renders KeyMomentsStrip above EvalGraph', async () => {
+    const evals = [
+      [line('e2e4', 20)],
+      [line('c7c5', 20)],
+      [line('d2d4', 400)], // 1...e5 -> blunder
+    ];
+    let idx = 0;
+    mockEvaluateFen.mockImplementation(async () => evals[Math.min(idx++, evals.length - 1)]);
+
+    render(<App />);
+    await waitFor(() => expect(mockInit).toHaveBeenCalledTimes(1));
+
+    await openImportAndLoadPgn(`[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *`);
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    // KeyMomentsStrip is rendered right above EvalGraph
+    const strip = screen.getByTestId('key-moments-strip');
+    const evalGraph = await screen.findByTestId('eval-graph');
+    expect(strip.compareDocumentPosition(evalGraph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Clicking key moment jumps to ply 2 (1... e5)
+    fireEvent.click(strip.querySelector('button')!);
+    expect(within(screen.getByTestId('move-list')).getByRole('button', { name: /e5/i })).toHaveAttribute(
+      'aria-current',
+      'step',
+    );
+
+    // Toggle Show Threat on -> calls evaluateFen with flipped turn & cleared ep
+    mockEvaluateFen.mockResolvedValueOnce([line('d7d5', -50)]);
+    const threatBtn = screen.getByRole('button', { name: /show threat/i });
+    expect(threatBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(threatBtn);
+    expect(threatBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await waitFor(() => {
+      expect(capturedBoardProps.threatMoveUci).toBe('d7d5');
+    });
+    const lastThreatFen = mockEvaluateFen.mock.calls.at(-1)?.[0] ?? '';
+    expect(lastThreatFen.split(' ')[1]).toBe('b');
+    expect(lastThreatFen.split(' ')[3]).toBe('-');
+
+    // When position is in check, Show Threat does NOT evaluate null-move FEN
+    fireEvent.click(threatBtn); // turn off while loading check game
+    await openImportAndLoadPgn(`[White "W"]\n[Black "B"]\n[Result "*"]\n\n1. e4 e5 2. Qh5 Nc6 3. Qxf7+ *`);
+    fireEvent.keyDown(window, { key: 'End' });
+    mockEvaluateFen.mockClear();
+    fireEvent.click(threatBtn); // turn back on while in check
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockEvaluateFen).not.toHaveBeenCalled();
+    expect(capturedBoardProps.threatMoveUci).toBeNull();
+  });
+
+  it('lazy-loads EvalGraph and ImportModal via React.lazy and Suspense', async () => {
+    render(<App />);
+    // ImportModal is not rendered until Import Game is clicked
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // EvalGraph mounts asynchronously inside Suspense
+    expect(await screen.findByTestId('eval-graph')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });

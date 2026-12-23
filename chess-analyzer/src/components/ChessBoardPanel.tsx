@@ -1,4 +1,5 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import type { PieceSymbol } from 'chess.js';
 import {
   ArrowUpDown,
   ChevronLeft,
@@ -7,6 +8,7 @@ import {
   ChevronsRight,
 } from 'lucide-react';
 import { Chessboard, type Arrow, type ChessboardOptions } from 'react-chessboard';
+import { getMaterialSummary, type MaterialSummary } from '../analysis/material';
 import {
   CLASSIFICATION_META,
   getClassificationBadgeTextColor,
@@ -35,6 +37,7 @@ export interface ChessBoardPanelProps {
   currentPly?: PlyAnalysis | null;
   highlightMove?: { from: string; to: string } | null;
   bestMoveUciOverride?: string | null;
+  threatMoveUci?: string | null;
   showBestMoveArrow: boolean;
   showHintArrow?: boolean;
   evalBar?: ReactNode;
@@ -74,6 +77,84 @@ const FEEDBACK_STYLES: Record<'correct' | 'retry' | 'hint', string> = {
   hint: 'border-[#5c8bb0]/60 bg-[#5c8bb0]/15 text-[#8bb8db]',
 };
 
+const CAPTURED_PIECE_GLYPHS: Partial<Record<PieceSymbol, string>> = {
+  q: '♛',
+  r: '♜',
+  b: '♝',
+  n: '♞',
+  p: '♟',
+};
+
+const EMPTY_MATERIAL_SUMMARY: MaterialSummary = {
+  whiteCaptured: [],
+  blackCaptured: [],
+  advantage: 0,
+};
+
+interface PlayerBarProps {
+  testId: 'player-bar-top' | 'player-bar-bottom';
+  side: 'White' | 'Black';
+  name: string;
+  elo?: string;
+  isWhite: boolean;
+  material: MaterialSummary;
+}
+
+function PlayerBar({ testId, side, name, elo, isWhite, material }: PlayerBarProps) {
+  const captured = isWhite ? material.whiteCaptured : material.blackCaptured;
+  const capturedGlyphs = captured.map((piece) => CAPTURED_PIECE_GLYPHS[piece] ?? '').join('');
+  const advantageValue = isWhite
+    ? material.advantage > 0
+      ? material.advantage
+      : null
+    : material.advantage < 0
+      ? Math.abs(material.advantage)
+      : null;
+
+  return (
+    <div
+      data-testid={testId}
+      className="flex items-center justify-between gap-2 rounded-md border border-[#312e2b] bg-[#262421] px-2.5 py-1.5 text-xs"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span
+          className={`inline-block h-3 w-3 shrink-0 rounded-xs border border-[#56524c] ${
+            isWhite ? 'bg-[#f0ece6]' : 'bg-[#1f1e1c]'
+          }`}
+          aria-hidden="true"
+        />
+        <span className="shrink-0 rounded bg-[#312e2b] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
+          {side}
+        </span>
+        <span className="truncate font-semibold text-[#f0ece6]">{name}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {capturedGlyphs ? (
+          <span
+            data-testid={isWhite ? 'captured-pieces-white' : 'captured-pieces-black'}
+            className="text-xs leading-none tracking-tight text-[#bab5ad]"
+          >
+            {capturedGlyphs}
+          </span>
+        ) : null}
+        {advantageValue !== null ? (
+          <span
+            data-testid={isWhite ? 'material-advantage-white' : 'material-advantage-black'}
+            className="rounded bg-[#312e2b] px-1 py-0.5 font-mono text-[10px] font-semibold text-[#f0ece6]"
+          >
+            +{advantageValue}
+          </span>
+        ) : null}
+        {elo ? (
+          <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
+            {elo}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Responsive chessboard panel with move square highlights, best-move arrow,
  * destination-square classification badge, Practice Mistakes banner, and
@@ -86,6 +167,7 @@ export function ChessBoardPanel({
   currentPly,
   highlightMove,
   bestMoveUciOverride,
+  threatMoveUci,
   showBestMoveArrow,
   showHintArrow = false,
   evalBar,
@@ -115,19 +197,30 @@ export function ChessBoardPanel({
       ? bestMoveUciOverride
       : currentPly?.evalBefore[0]?.bestMoveUci;
 
+  const material = useMemo(() => {
+    try {
+      return getMaterialSummary(fen);
+    } catch {
+      return EMPTY_MATERIAL_SUMMARY;
+    }
+  }, [fen]);
+
   const showArrow = practicePrompt ? Boolean(showHintArrow) : showBestMoveArrow;
-  const arrows: Arrow[] =
-    showArrow &&
-    bestMoveUci &&
-    bestMoveUci.length >= 4
-      ? [
-          {
-            startSquare: bestMoveUci.slice(0, 2),
-            endSquare: bestMoveUci.slice(2, 4),
-            color: 'rgba(150, 188, 75, 0.8)',
-          },
-        ]
-      : [];
+  const arrows: Arrow[] = [];
+  if (showArrow && bestMoveUci && bestMoveUci.length >= 4) {
+    arrows.push({
+      startSquare: bestMoveUci.slice(0, 2),
+      endSquare: bestMoveUci.slice(2, 4),
+      color: 'rgba(150, 188, 75, 0.8)',
+    });
+  }
+  if (!isPracticeActive && threatMoveUci && threatMoveUci.length >= 4) {
+    arrows.push({
+      startSquare: threatMoveUci.slice(0, 2),
+      endSquare: threatMoveUci.slice(2, 4),
+      color: 'rgba(202, 52, 49, 0.78)',
+    });
+  }
 
   const activeHighlight = !isPracticeActive
     ? (highlightMove ?? (currentPly ? { from: currentPly.from, to: currentPly.to } : null))
@@ -183,28 +276,14 @@ export function ChessBoardPanel({
       )}
 
       {topPlayer && (
-        <div
-          data-testid="player-bar-top"
-          className="flex items-center justify-between gap-2 rounded-md border border-[#312e2b] bg-[#262421] px-2.5 py-1.5 text-xs"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`inline-block h-3 w-3 shrink-0 rounded-xs border border-[#56524c] ${
-                topPlayer.isWhite ? 'bg-[#f0ece6]' : 'bg-[#1f1e1c]'
-              }`}
-              aria-hidden="true"
-            />
-            <span className="shrink-0 rounded bg-[#312e2b] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
-              {topPlayer.side}
-            </span>
-            <span className="truncate font-semibold text-[#f0ece6]">{topPlayer.name}</span>
-          </div>
-          {topPlayer.elo ? (
-            <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
-              {topPlayer.elo}
-            </span>
-          ) : null}
-        </div>
+        <PlayerBar
+          testId="player-bar-top"
+          side={topPlayer.side}
+          name={topPlayer.name}
+          elo={topPlayer.elo}
+          isWhite={topPlayer.isWhite}
+          material={material}
+        />
       )}
 
       <div className="flex w-full items-stretch gap-2">
@@ -232,28 +311,14 @@ export function ChessBoardPanel({
       </div>
 
       {bottomPlayer && (
-        <div
-          data-testid="player-bar-bottom"
-          className="flex items-center justify-between gap-2 rounded-md border border-[#312e2b] bg-[#262421] px-2.5 py-1.5 text-xs"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={`inline-block h-3 w-3 shrink-0 rounded-xs border border-[#56524c] ${
-                bottomPlayer.isWhite ? 'bg-[#f0ece6]' : 'bg-[#1f1e1c]'
-              }`}
-              aria-hidden="true"
-            />
-            <span className="shrink-0 rounded bg-[#312e2b] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#bab5ad]">
-              {bottomPlayer.side}
-            </span>
-            <span className="truncate font-semibold text-[#f0ece6]">{bottomPlayer.name}</span>
-          </div>
-          {bottomPlayer.elo ? (
-            <span className="shrink-0 font-mono text-[11px] text-[#bab5ad]">
-              {bottomPlayer.elo}
-            </span>
-          ) : null}
-        </div>
+        <PlayerBar
+          testId="player-bar-bottom"
+          side={bottomPlayer.side}
+          name={bottomPlayer.name}
+          elo={bottomPlayer.elo}
+          isWhite={bottomPlayer.isWhite}
+          material={material}
+        />
       )}
 
       <div className="flex items-center justify-between gap-1.5 rounded-md bg-[#262421] p-1.5">

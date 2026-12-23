@@ -308,6 +308,126 @@ describe('ChessBoardPanel', () => {
       container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
     ).not.toBeNull();
   });
+
+  it('displays captured pieces and material advantage on the correct player bars for both orientations', () => {
+    const players = {
+      whiteName: 'White Player',
+      blackName: 'Black Player',
+      whiteElo: '2000',
+      blackElo: '1950',
+    };
+    // White is missing a knight (3); Black is missing a queen (9) and a pawn (1).
+    // White captured: q, p -> advantage = +7 (9 + 1 - 3).
+    // Black captured: n.
+    const fenWhiteAhead = 'rnb1kbnr/pppp1ppp/8/8/8/8/PPPPPPPP/RNBQKB1R w KQkq - 0 1';
+
+    const { rerender } = render(
+      <ChessBoardPanel
+        {...defaultProps}
+        fen={fenWhiteAhead}
+        orientation="white"
+        players={players}
+      />,
+    );
+
+    const topBarWhite = screen.getByTestId('player-bar-top');
+    const bottomBarWhite = screen.getByTestId('player-bar-bottom');
+
+    const blackCaptured = screen.getByTestId('captured-pieces-black');
+    const whiteCaptured = screen.getByTestId('captured-pieces-white');
+    const whiteAdvantage = screen.getByTestId('material-advantage-white');
+
+    expect(topBarWhite).toContainElement(blackCaptured);
+    expect(blackCaptured).toHaveTextContent('♞');
+    expect(screen.queryByTestId('material-advantage-black')).not.toBeInTheDocument();
+
+    expect(bottomBarWhite).toContainElement(whiteCaptured);
+    expect(bottomBarWhite).toContainElement(whiteAdvantage);
+    expect(whiteCaptured).toHaveTextContent('♛♟');
+    expect(whiteAdvantage).toHaveTextContent('+7');
+
+    // Flip orientation -> White bar moves to top, Black bar moves to bottom
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        fen={fenWhiteAhead}
+        orientation="black"
+        players={players}
+      />,
+    );
+
+    expect(screen.getByTestId('player-bar-top')).toContainElement(
+      screen.getByTestId('captured-pieces-white'),
+    );
+    expect(screen.getByTestId('player-bar-top')).toContainElement(
+      screen.getByTestId('material-advantage-white'),
+    );
+    expect(screen.getByTestId('player-bar-bottom')).toContainElement(
+      screen.getByTestId('captured-pieces-black'),
+    );
+
+    // Black ahead: White is missing a rook (5), Black has all pieces -> advantage = -5
+    const fenBlackAhead = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/1NBQKBNR w Kkq - 0 1';
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        fen={fenBlackAhead}
+        orientation="white"
+        players={players}
+      />,
+    );
+
+    expect(screen.getByTestId('player-bar-top')).toContainElement(
+      screen.getByTestId('material-advantage-black'),
+    );
+    expect(screen.getByTestId('material-advantage-black')).toHaveTextContent('+5');
+    expect(screen.queryByTestId('material-advantage-white')).not.toBeInTheDocument();
+  });
+
+  it('renders a crimson threat arrow alongside the best-move arrow and hides it in practice mode', () => {
+    const { container, rerender } = render(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={true}
+        threatMoveUci="d8h4"
+      />,
+    );
+
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[fill="rgba(202, 52, 49, 0.78)"], [stroke="rgba(202, 52, 49, 0.78)"]'),
+    ).not.toBeNull();
+
+    // Threat arrow remains visible even when showBestMoveArrow is false
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={false}
+        threatMoveUci="d8h4"
+      />,
+    );
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[fill="rgba(202, 52, 49, 0.78)"], [stroke="rgba(202, 52, 49, 0.78)"]'),
+    ).not.toBeNull();
+
+    // Practice mode hides the threat arrow
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={true}
+        threatMoveUci="d8h4"
+        practicePrompt={{ promptText: 'Find the best move!' }}
+      />,
+    );
+    expect(
+      container.querySelector('[fill="rgba(202, 52, 49, 0.78)"], [stroke="rgba(202, 52, 49, 0.78)"]'),
+    ).toBeNull();
+  });
 });
 
 describe('EvalGraph', () => {

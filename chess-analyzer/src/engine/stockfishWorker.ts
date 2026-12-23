@@ -1,7 +1,9 @@
 import type { EngineLine } from '../types/chess';
+import { buildEvalCacheKey, type EvalCache, sharedEvalCache } from './evalCache';
 
 const LOCAL_STOCKFISH_JS_PATH = '/stockfish/stockfish.js';
 const LOCAL_STOCKFISH_WASM_PATH = '/stockfish/stockfish.wasm';
+const MULTI_PV = 2;
 const MIN_SEARCH_DEPTH = 1;
 const MAX_SEARCH_DEPTH = 30;
 const MAX_FEN_LENGTH = 128;
@@ -52,6 +54,7 @@ export function parseUciInfoLine(line: string, turn: 'w' | 'b'): EngineLine | nu
   let scoreCp: number | null = null;
   let mateIn: number | null = null;
   let bestMoveUci = '';
+  let pvMoves: string[] = [];
 
   for (let i = 1; i < tokens.length; i++) {
     const token = tokens[i];
@@ -79,7 +82,8 @@ export function parseUciInfoLine(line: string, turn: 'w' | 'b'): EngineLine | nu
         scoreCp = null;
       }
     } else if (token === 'pv' && i + 1 < tokens.length) {
-      bestMoveUci = tokens[i + 1];
+      pvMoves = tokens.slice(i + 1).filter((move) => move.length > 0);
+      bestMoveUci = pvMoves[0] ?? '';
       break;
     }
   }
@@ -96,6 +100,7 @@ export function parseUciInfoLine(line: string, turn: 'w' | 'b'): EngineLine | nu
   return {
     pvIndex,
     bestMoveUci,
+    pvMoves,
     scoreCp,
     mateIn,
     depth,
@@ -110,6 +115,8 @@ interface QueuedSearchJob {
 }
 
 interface ActiveSearchJob {
+  fen: string;
+  depth: number;
   turn: 'w' | 'b';
   linesByPv: Map<number, EngineLine>;
   resolve: (lines: EngineLine[]) => void;
@@ -123,11 +130,13 @@ interface ActiveSearchJob {
  */
 export class StockfishWorker {
   private readonly workerFactory?: () => Worker;
+  private readonly evalCache: EvalCache | null;
   private worker: Worker | null = null;
   private blobUrl: string | null = null;
   private initPromise: Promise<void> | null = null;
   private cancelInit: ((reason: Error) => void) | null = null;
   private terminated = false;
+  private stopGeneration = 0;
 
   private activeJob: ActiveSearchJob | null = null;
   private jobQueue: QueuedSearchJob[] = [];
@@ -136,8 +145,9 @@ export class StockfishWorker {
   private stopDrainPromise: Promise<void> | null = null;
   private stopDrainResolve: (() => void) | null = null;
 
-  constructor(workerFactory?: () => Worker) {
+  constructor(workerFactory?: () => Worker, evalCache: EvalCache | null = sharedEvalCache) {
     this.workerFactory = workerFactory;
+    this.evalCache = evalCache;
   }
 
   init(): Promise<void> {
@@ -164,20 +174,38 @@ export class StockfishWorker {
     return this.initPromise;
   }
 
-  evaluateFen(fen: string, depth: number): Promise<EngineLine[]> {
+  async evaluateFen(fen: string, depth: number): Promise<EngineLine[]> {
     if (this.terminated) {
-      return Promise.reject(new Error('StockfishWorker has been terminated'));
+      throw new Error('StockfishWorker has been terminated');
     }
     if (!isValidSafeFen(fen)) {
-      return Promise.reject(new Error('Invalid FEN input'));
+      throw new Error('Invalid FEN input');
     }
     if (!Number.isInteger(depth) || depth < MIN_SEARCH_DEPTH || depth > MAX_SEARCH_DEPTH) {
-      return Promise.reject(
-        new Error(`Invalid depth: expected integer between ${MIN_SEARCH_DEPTH} and ${MAX_SEARCH_DEPTH}`),
+      throw new Error(
+        `Invalid depth: expected integer between ${MIN_SEARCH_DEPTH} and ${MAX_SEARCH_DEPTH}`,
       );
     }
 
     const sanitizedFen = fen.trim();
+    const gen = this.stopGeneration;
+
+    if (this.evalCache) {
+      const cacheKey = buildEvalCacheKey(sanitizedFen, depth, MULTI_PV);
+      const memCached = this.evalCache.getSync(cacheKey);
+      if (memCached) {
+        return memCached;
+      }
+      if (this.evalCache.hasIndexedDb()) {
+        const dbCached = await this.evalCache.get(cacheKey);
+        if (this.terminated || this.stopGeneration !== gen) {
+          throw createAbortError();
+        }
+        if (dbCached) {
+          return dbCached;
+        }
+      }
+    }
 
     if (!this.initPromise) {
       void this.init().catch(() => {
@@ -192,6 +220,7 @@ export class StockfishWorker {
   }
 
   stop(): void {
+    this.stopGeneration++;
     const abortErr = createAbortError();
 
     if (this.activeJob) {
@@ -217,6 +246,7 @@ export class StockfishWorker {
 
   terminate(): void {
     this.terminated = true;
+    this.stopGeneration++;
     const abortErr = createAbortError();
 
     if (this.cancelInit) {
@@ -354,7 +384,7 @@ export class StockfishWorker {
       };
 
       worker.postMessage('uci');
-      worker.postMessage('setoption name MultiPV value 2');
+      worker.postMessage(`setoption name MultiPV value ${MULTI_PV}`);
       worker.postMessage('isready');
     });
   }
@@ -417,6 +447,8 @@ export class StockfishWorker {
 
     return new Promise<void>((done) => {
       this.activeJob = {
+        fen: job.fen,
+        depth: job.depth,
         turn,
         linesByPv: new Map<number, EngineLine>(),
         resolve: job.resolve,
@@ -437,6 +469,10 @@ export class StockfishWorker {
         const sortedLines = Array.from(job.linesByPv.values()).sort(
           (a, b) => a.pvIndex - b.pvIndex,
         );
+        if (sortedLines.length > 0 && this.evalCache) {
+          const cacheKey = buildEvalCacheKey(job.fen, job.depth, MULTI_PV);
+          void this.evalCache.set(cacheKey, sortedLines);
+        }
         job.resolve(sortedLines);
         job.done();
       } else {

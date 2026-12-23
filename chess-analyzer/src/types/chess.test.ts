@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CLASSIFICATION_META, CLASSIFICATION_ORDER, type MoveClassification } from './chess';
+import {
+  CLASSIFICATION_META,
+  CLASSIFICATION_ORDER,
+  type EngineLine,
+  type MoveClassification,
+} from './chess';
 
 describe('CLASSIFICATION_META', () => {
   it('defines all 12 classifications with exact spec symbols and colors', () => {
@@ -28,5 +33,17 @@ describe('CLASSIFICATION_META', () => {
       expect(meta.description.length).toBeGreaterThan(0);
       expect(CLASSIFICATION_ORDER).toContain(key);
     }
+  });
+
+  it('supports optional pvMoves on EngineLine', () => {
+    const line: EngineLine = {
+      pvIndex: 1,
+      bestMoveUci: 'e2e4',
+      pvMoves: ['e2e4', 'e7e5', 'g1f3'],
+      scoreCp: 32,
+      mateIn: null,
+      depth: 16,
+    };
+    expect(line.pvMoves).toEqual(['e2e4', 'e7e5', 'g1f3']);
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EvalCache, sharedEvalCache } from './evalCache';
 import { parseUciInfoLine, StockfishWorker } from './stockfishWorker';
 
 interface FakeWorkerController {
@@ -55,12 +56,13 @@ function createFakeWorker(): FakeWorkerController {
 }
 
 describe('parseUciInfoLine', () => {
-  it('parses a MultiPV cp info line for White without negating score', () => {
+  it('parses a MultiPV cp info line for White without negating score and captures full pvMoves', () => {
     const line =
       'info depth 14 seldepth 20 multipv 1 score cp 42 nodes 123456 nps 500000 time 247 pv e2e4 e7e5 g1f3';
     expect(parseUciInfoLine(line, 'w')).toEqual({
       pvIndex: 1,
       bestMoveUci: 'e2e4',
+      pvMoves: ['e2e4', 'e7e5', 'g1f3'],
       scoreCp: 42,
       mateIn: null,
       depth: 14,
@@ -73,6 +75,7 @@ describe('parseUciInfoLine', () => {
     expect(parseUciInfoLine(cpLine, 'b')).toEqual({
       pvIndex: 2,
       bestMoveUci: 'd7d5',
+      pvMoves: ['d7d5', 'e4d5'],
       scoreCp: -135,
       mateIn: null,
       depth: 12,
@@ -83,6 +86,7 @@ describe('parseUciInfoLine', () => {
     expect(parseUciInfoLine(mateLine, 'b')).toEqual({
       pvIndex: 1,
       bestMoveUci: 'e8d7',
+      pvMoves: ['e8d7', 'd1d7'],
       scoreCp: null,
       mateIn: 2,
       depth: 16,
@@ -93,6 +97,7 @@ describe('parseUciInfoLine', () => {
     expect(parseUciInfoLine(blackMatesLine, 'b')).toEqual({
       pvIndex: 1,
       bestMoveUci: 'd8h4',
+      pvMoves: ['d8h4'],
       scoreCp: null,
       mateIn: -1,
       depth: 16,
@@ -114,6 +119,7 @@ describe('parseUciInfoLine', () => {
     ).toEqual({
       pvIndex: 1,
       bestMoveUci: 'g1f3',
+      pvMoves: ['g1f3'],
       scoreCp: -15,
       mateIn: null,
       depth: 8,
@@ -128,7 +134,8 @@ describe('parseUciInfoLine', () => {
 });
 
 describe('StockfishWorker', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await sharedEvalCache.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -178,6 +185,7 @@ describe('StockfishWorker', () => {
       {
         pvIndex: 1,
         bestMoveUci: 'e7e5',
+        pvMoves: ['e7e5'],
         scoreCp: 25,
         mateIn: null,
         depth: 14,
@@ -185,6 +193,7 @@ describe('StockfishWorker', () => {
       {
         pvIndex: 2,
         bestMoveUci: 'c7c5',
+        pvMoves: ['c7c5'],
         scoreCp: 45,
         mateIn: null,
         depth: 14,
@@ -233,6 +242,7 @@ describe('StockfishWorker', () => {
     expect(r2[0]).toEqual({
       pvIndex: 1,
       bestMoveUci: 'c7c5',
+      pvMoves: ['c7c5'],
       scoreCp: 20,
       mateIn: null,
       depth: 10,
@@ -287,6 +297,7 @@ describe('StockfishWorker', () => {
       {
         pvIndex: 1,
         bestMoveUci: 'd7d5',
+        pvMoves: ['d7d5'],
         scoreCp: 15,
         mateIn: null,
         depth: 14,
@@ -398,5 +409,31 @@ describe('StockfishWorker', () => {
     await expect(
       sf.evaluateFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 99),
     ).rejects.toThrow(/invalid depth/i);
+  });
+
+  it('returns cached evaluation immediately without hitting the worker on repeat FEN + depth', async () => {
+    const fake = createFakeWorker();
+    const cache = new EvalCache({ maxEntries: 50, enableIndexedDb: false });
+    const sf = new StockfishWorker(() => fake.worker, cache);
+    const initPromise = sf.init();
+    fake.emitMessage('readyok');
+    await initPromise;
+
+    const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+    const p1 = sf.evaluateFen(fen, 14);
+    await Promise.resolve();
+
+    expect(fake.sent.filter((c) => c.startsWith('go depth'))).toHaveLength(1);
+    fake.emitMessage('info depth 14 multipv 1 score cp -20 pv e7e5 g1f3');
+    fake.emitMessage('info depth 14 multipv 2 score cp -35 pv c7c5 g1f3');
+    fake.emitMessage('bestmove e7e5');
+
+    const first = await p1;
+    expect(first).toHaveLength(2);
+
+    // Second call with same FEN and depth must hit cache and not send commands to worker
+    const second = await sf.evaluateFen(fen, 14);
+    expect(second).toEqual(first);
+    expect(fake.sent.filter((c) => c.startsWith('go depth'))).toHaveLength(1);
   });
 });
