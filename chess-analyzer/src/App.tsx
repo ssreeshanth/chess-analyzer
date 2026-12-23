@@ -66,6 +66,26 @@ function formatEvalScore(line?: EngineLine): string {
   return pawns > 0 ? `+${pawns.toFixed(1)}` : pawns.toFixed(1);
 }
 
+function tryPlayBoardMove(fen: string, sourceSquare: string, targetSquare: string) {
+  try {
+    const board = new Chess(fen);
+    const piece = board.get(sourceSquare as Square);
+    const isPromotion =
+      piece?.type === 'p' && (targetSquare[1] === '8' || targetSquare[1] === '1');
+    const move = board.move({
+      from: sourceSquare,
+      to: targetSquare,
+      promotion: isPromotion ? 'q' : undefined,
+    });
+    if (!move) {
+      return null;
+    }
+    return { board, move };
+  } catch {
+    return null;
+  }
+}
+
 function formatUciToSan(fen: string, uci?: string): string | null {
   if (!uci || uci.length < 4) {
     return null;
@@ -141,8 +161,14 @@ function App() {
   const [practiceSolvedFen, setPracticeSolvedFen] = useState<string | null>(null);
   const [practiceRevealed, setPracticeRevealed] = useState<boolean>(false);
 
+  const [exploreMoves, setExploreMoves] = useState<
+    Array<{ san: string; from: string; to: string; color: 'w' | 'b'; fen: string }>
+  >([]);
+  const [exploreEvalLine, setExploreEvalLine] = useState<EngineLine | undefined>(undefined);
+
   const workerRef = useRef<StockfishWorker | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const exploreReqIdRef = useRef<number>(0);
   const preReviewContainerRef = useRef<HTMLDivElement | null>(null);
   const preReviewActiveRef = useRef<HTMLButtonElement | null>(null);
 
@@ -199,11 +225,14 @@ function App() {
       ? practiceMistakes[effectivePracticeIndex]
       : null;
 
+  const isExploring = !activeMistake && exploreMoves.length > 0;
+  const activeExploreMove = isExploring ? exploreMoves[exploreMoves.length - 1] : null;
+
   const displayedPlyIndex = activeMistake ? activeMistake.ply : currentPlyIndex;
   const currentFrame =
     displayedPlyIndex > 0 ? parsedGame.frames[displayedPlyIndex - 1] ?? null : null;
   const currentPly =
-    displayedPlyIndex > 0
+    displayedPlyIndex > 0 && !isExploring
       ? (summary?.plies.find((p) => p.ply === displayedPlyIndex) ?? null)
       : null;
 
@@ -211,9 +240,11 @@ function App() {
     ? practiceSolved && practiceSolvedFen
       ? practiceSolvedFen
       : activeMistake.fenBefore
-    : currentFrame
-      ? currentFrame.fenAfter
-      : parsedGame.initialFen;
+    : activeExploreMove
+      ? activeExploreMove.fen
+      : currentFrame
+        ? currentFrame.fenAfter
+        : parsedGame.initialFen;
 
   const currentPlyEvalLine: EngineLine | undefined = useMemo(() => {
     if (!currentPly) {
@@ -250,11 +281,41 @@ function App() {
 
   const currentEvalLine: EngineLine | undefined = activeMistake
     ? activeMistake.evalBefore[0]
-    : currentPly
-      ? currentPlyEvalLine
-      : displayedPlyIndex === 0
-        ? summary?.plies[0]?.evalBefore[0]
-        : undefined;
+    : isExploring
+      ? exploreEvalLine
+      : currentPly
+        ? currentPlyEvalLine
+        : displayedPlyIndex === 0
+          ? summary?.plies[0]?.evalBefore[0]
+          : undefined;
+
+  const resetExplore = useCallback(() => {
+    exploreReqIdRef.current += 1;
+    setExploreMoves([]);
+    setExploreEvalLine(undefined);
+  }, []);
+
+  const evaluateExploreFen = useCallback(
+    (fen: string) => {
+      const worker = workerRef.current;
+      if (!worker || engineStatus !== 'ready' || isAnalyzing) {
+        return;
+      }
+      const reqId = ++exploreReqIdRef.current;
+      setExploreEvalLine(undefined);
+      worker
+        .evaluateFen(fen, Math.min(depth, 14))
+        .then((lines) => {
+          if (exploreReqIdRef.current === reqId) {
+            setExploreEvalLine(lines[0]);
+          }
+        })
+        .catch(() => {
+          // Ignore aborted or failed explore evaluations cleanly.
+        });
+    },
+    [engineStatus, isAnalyzing, depth],
+  );
 
   const resetPracticeAttempt = useCallback(() => {
     setPracticeFeedback(null);
@@ -271,12 +332,48 @@ function App() {
   const goToPly = useCallback(
     (plyIndex: number) => {
       const clamped = Math.max(0, Math.min(totalPlies, plyIndex));
+      resetExplore();
       if (isPracticeMode) {
         exitPractice();
       }
       setCurrentPlyIndex(clamped);
     },
-    [totalPlies, isPracticeMode, exitPractice],
+    [totalPlies, isPracticeMode, exitPractice, resetExplore],
+  );
+
+  const handleUndoExplore = useCallback(() => {
+    if (exploreMoves.length === 0) {
+      return;
+    }
+    const nextMoves = exploreMoves.slice(0, -1);
+    setExploreMoves(nextMoves);
+    if (nextMoves.length === 0) {
+      exploreReqIdRef.current += 1;
+      setExploreEvalLine(undefined);
+    } else {
+      evaluateExploreFen(nextMoves[nextMoves.length - 1].fen);
+    }
+  }, [exploreMoves, evaluateExploreFen]);
+
+  const handleExploreDrop = useCallback(
+    (sourceSquare: string, targetSquare: string): boolean => {
+      if (isAnalyzing || activeMistake) {
+        return false;
+      }
+      const played = tryPlayBoardMove(displayFen, sourceSquare, targetSquare);
+      if (!played) {
+        return false;
+      }
+      const { board, move } = played;
+      const nextFen = board.fen();
+      setExploreMoves((prev) => [
+        ...prev,
+        { san: move.san, from: move.from, to: move.to, color: move.color, fen: nextFen },
+      ]);
+      evaluateExploreFen(nextFen);
+      return true;
+    },
+    [isAnalyzing, activeMistake, displayFen, evaluateExploreFen],
   );
 
   const handleSelectClassification = useCallback(
@@ -322,7 +419,11 @@ function App() {
 
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        goToPly(displayedPlyIndex - 1);
+        if (isExploring) {
+          handleUndoExplore();
+        } else {
+          goToPly(displayedPlyIndex - 1);
+        }
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
         goToPly(displayedPlyIndex + 1);
@@ -337,7 +438,7 @@ function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isImportOpen, displayedPlyIndex, totalPlies, goToPly]);
+  }, [isImportOpen, displayedPlyIndex, totalPlies, goToPly, isExploring, handleUndoExplore]);
 
   useEffect(() => {
     if (!summary || summary.plies.length === 0) {
@@ -360,13 +461,14 @@ function App() {
         setIsAnalyzing(false);
         setProgress(null);
         setGameError(null);
+        resetExplore();
         exitPractice();
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Failed to parse PGN.';
         setGameError(message);
       }
     },
-    [exitPractice],
+    [exitPractice, resetExplore],
   );
 
   const handleReviewGame = useCallback(async () => {
@@ -381,6 +483,7 @@ function App() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    resetExplore();
     exitPractice();
     setGameError(null);
     setSummary(null);
@@ -440,7 +543,7 @@ function App() {
         setProgress(null);
       }
     }
-  }, [rawPgn, depth, totalPlies, exitPractice]);
+  }, [rawPgn, depth, totalPlies, exitPractice, resetExplore]);
 
   const handleCancelAnalysis = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -483,69 +586,57 @@ function App() {
     }
     setIsPracticeMode(true);
     setPracticeIndex(0);
+    resetExplore();
     resetPracticeAttempt();
     if (practiceMistakes.length > 0) {
       setCurrentPlyIndex(practiceMistakes[0].ply);
     }
-  }, [isPracticeMode, summary, practiceMistakes, exitPractice, resetPracticeAttempt]);
+  }, [isPracticeMode, summary, practiceMistakes, exitPractice, resetPracticeAttempt, resetExplore]);
 
   const handlePracticeDrop = useCallback(
     (sourceSquare: string, targetSquare: string): boolean => {
       if (!activeMistake || practiceSolved) {
         return false;
       }
-
-      try {
-        const board = new Chess(activeMistake.fenBefore);
-        const piece = board.get(sourceSquare as Square);
-        const isPromotion =
-          piece?.type === 'p' && (targetSquare[1] === '8' || targetSquare[1] === '1');
-        const move = board.move({
-          from: sourceSquare,
-          to: targetSquare,
-          promotion: isPromotion ? 'q' : undefined,
-        });
-        if (!move) {
-          return false;
-        }
-
-        const userUci = `${move.from}${move.to}${move.promotion ?? ''}`;
-        const topLine = activeMistake.evalBefore[0];
-        const secondLine = activeMistake.evalBefore[1];
-
-        const matchesTop = Boolean(topLine && userUci === topLine.bestMoveUci);
-        const matchesCloseSecond = Boolean(
-          topLine &&
-            secondLine &&
-            userUci === secondLine.bestMoveUci &&
-            expectedPointsForSide(topLine, activeMistake.color) -
-              expectedPointsForSide(secondLine, activeMistake.color) <=
-              2,
-        );
-
-        if (userUci !== activeMistake.moveUci && (matchesTop || matchesCloseSecond)) {
-          const bestSan =
-            formatUciToSan(activeMistake.fenBefore, topLine?.bestMoveUci) ?? move.san;
-          setPracticeSolved(true);
-          setPracticeSolvedFen(board.fen());
-          setPracticeRevealed(true);
-          setPracticeFeedback({
-            type: 'correct',
-            message: matchesTop
-              ? `Great! You found the best move (${bestSan}).`
-              : `Great! ${move.san} is a top move (engine #1: ${bestSan}).`,
-          });
-          return true;
-        }
-
-        setPracticeFeedback({
-          type: 'retry',
-          message: 'Not the best move — try again or click Show Best.',
-        });
-        return false;
-      } catch {
+      const played = tryPlayBoardMove(activeMistake.fenBefore, sourceSquare, targetSquare);
+      if (!played) {
         return false;
       }
+      const { board, move } = played;
+      const userUci = `${move.from}${move.to}${move.promotion ?? ''}`;
+      const topLine = activeMistake.evalBefore[0];
+      const secondLine = activeMistake.evalBefore[1];
+
+      const matchesTop = Boolean(topLine && userUci === topLine.bestMoveUci);
+      const matchesCloseSecond = Boolean(
+        topLine &&
+          secondLine &&
+          userUci === secondLine.bestMoveUci &&
+          expectedPointsForSide(topLine, activeMistake.color) -
+            expectedPointsForSide(secondLine, activeMistake.color) <=
+            2,
+      );
+
+      if (userUci !== activeMistake.moveUci && (matchesTop || matchesCloseSecond)) {
+        const bestSan =
+          formatUciToSan(activeMistake.fenBefore, topLine?.bestMoveUci) ?? move.san;
+        setPracticeSolved(true);
+        setPracticeSolvedFen(board.fen());
+        setPracticeRevealed(true);
+        setPracticeFeedback({
+          type: 'correct',
+          message: matchesTop
+            ? `Great! You found the best move (${bestSan}).`
+            : `Great! ${move.san} is a top move (engine #1: ${bestSan}).`,
+        });
+        return true;
+      }
+
+      setPracticeFeedback({
+        type: 'retry',
+        message: 'Not the best move — try again or click Show Best.',
+      });
+      return false;
     },
     [activeMistake, practiceSolved],
   );
@@ -906,21 +997,65 @@ function App() {
                   blackElo: parsedGame.headers.BlackElo,
                 }}
                 currentPly={currentPly}
+                highlightMove={
+                  activeExploreMove
+                    ? { from: activeExploreMove.from, to: activeExploreMove.to }
+                    : undefined
+                }
+                bestMoveUciOverride={
+                  isExploring ? (exploreEvalLine?.bestMoveUci ?? null) : undefined
+                }
                 showBestMoveArrow={showBestMoveArrow}
                 showHintArrow={practiceRevealed && !practiceSolved}
                 practicePrompt={practicePrompt}
-                onPieceDrop={activeMistake && !practiceSolved ? handlePracticeDrop : undefined}
+                onPieceDrop={
+                  activeMistake
+                    ? !practiceSolved
+                      ? handlePracticeDrop
+                      : undefined
+                    : !isAnalyzing
+                      ? handleExploreDrop
+                      : undefined
+                }
                 onFlip={() =>
                   setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))
                 }
                 onFirst={() => goToPly(0)}
-                onPrev={() => goToPly(displayedPlyIndex - 1)}
+                onPrev={() => (isExploring ? handleUndoExplore() : goToPly(displayedPlyIndex - 1))}
                 onNext={() => goToPly(displayedPlyIndex + 1)}
                 onLast={() => goToPly(totalPlies)}
-                canPrev={displayedPlyIndex > 0}
+                canPrev={isExploring || displayedPlyIndex > 0}
                 canNext={displayedPlyIndex < totalPlies}
               />
             </div>
+
+            {isExploring ? (
+              <div
+                data-testid="explore-banner"
+                className="flex w-full max-w-[600px] flex-wrap items-center justify-between gap-2 rounded-lg border border-[#5c8bb0]/50 bg-[#262421] px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1 truncate text-[#d6d2cb]">
+                  <span className="mr-1.5 font-semibold text-[#8bb8db]">Exploring line:</span>
+                  <span className="font-mono">{exploreMoves.map((m) => m.san).join(' ')}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleUndoExplore}
+                    className="rounded bg-[#312e2b] px-2.5 py-1 font-semibold text-[#f0ece6] transition-colors hover:bg-[#3d3935]"
+                  >
+                    Undo Move
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetExplore}
+                    className="rounded bg-[#5c8bb0]/20 px-2.5 py-1 font-semibold text-[#8bb8db] transition-colors hover:bg-[#5c8bb0]/30"
+                  >
+                    Back to Game
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
             {activeMistake ? (
               <div className="flex w-full max-w-[600px] flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3c3834] bg-[#262421] px-3 py-2">
@@ -968,6 +1103,23 @@ function App() {
                   </div>
                   <p className="text-xs text-[#bab5ad]">
                     Solve or click Show Best to reveal the engine commentary for this move.
+                  </p>
+                </div>
+              ) : isExploring && activeExploreMove ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#8bb8db]">
+                      Custom Variation ({activeExploreMove.color === 'w' ? 'White' : 'Black'}:{' '}
+                      <span className="font-mono text-[#f0ece6]">{activeExploreMove.san}</span>)
+                    </span>
+                    {exploreEvalLine ? (
+                      <span className="shrink-0 rounded bg-[#1f1e1c] px-2 py-0.5 font-mono text-xs font-bold text-[#f0ece6]">
+                        {formatEvalScore(exploreEvalLine)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-[#bab5ad]">
+                    Move any legal White or Black piece to test variations, or click Back to Game.
                   </p>
                 </div>
               ) : currentPly ? (

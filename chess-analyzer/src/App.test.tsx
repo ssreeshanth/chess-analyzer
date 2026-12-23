@@ -26,6 +26,26 @@ vi.mock('./engine/stockfishWorker', () => ({
   },
 }));
 
+const capturedBoardProps: {
+  onPieceDrop?: (sourceSquare: string, targetSquare: string) => boolean;
+  fen: string;
+} = {
+  onPieceDrop: undefined,
+  fen: '',
+};
+
+vi.mock('./components/ChessBoardPanel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./components/ChessBoardPanel')>();
+  return {
+    ...actual,
+    ChessBoardPanel: (props: import('./components/ChessBoardPanel').ChessBoardPanelProps) => {
+      capturedBoardProps.onPieceDrop = props.onPieceDrop;
+      capturedBoardProps.fen = props.fen;
+      return <actual.ChessBoardPanel {...props} />;
+    },
+  };
+});
+
 import App from './App';
 
 function line(bestMoveUci: string, scoreCp: number | null, mateIn: number | null = null, pvIndex = 1): EngineLine {
@@ -471,5 +491,60 @@ describe('App', () => {
     } finally {
       Element.prototype.scrollIntoView = origScrollIntoView;
     }
+  });
+
+  it('allows moving both White and Black pieces freely while reviewing and supports Undo / Back to Game', async () => {
+    mockEvaluateFen.mockResolvedValue([line('g8f6', 35)]);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mockInit).toHaveBeenCalledTimes(1);
+    });
+
+    // Load short game 1. e4 e5 and review
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+      target: { value: `[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /review game/i })).toBeInTheDocument();
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    // Step to ply 1 (after 1. e4, Black to move) and drag Black's piece: 1...c5
+    fireEvent.click(screen.getByRole('button', { name: /^e4/i }));
+    expect(capturedBoardProps.onPieceDrop).toBeDefined();
+
+    let blackAccepted = false;
+    await act(async () => {
+      blackAccepted = capturedBoardProps.onPieceDrop?.('c7', 'c5') ?? false;
+    });
+    expect(blackAccepted).toBe(true);
+    expect(screen.getByTestId('explore-banner')).toHaveTextContent('c5');
+
+    // Now White to move in exploration: drag White's piece 2. Nf3
+    let whiteAccepted = false;
+    await act(async () => {
+      whiteAccepted = capturedBoardProps.onPieceDrop?.('g1', 'f3') ?? false;
+    });
+    expect(whiteAccepted).toBe(true);
+    expect(screen.getByTestId('explore-banner')).toHaveTextContent('Nf3');
+
+    // Illegal move returns false
+    let illegalAccepted = true;
+    await act(async () => {
+      illegalAccepted = capturedBoardProps.onPieceDrop?.('a1', 'h8') ?? true;
+    });
+    expect(illegalAccepted).toBe(false);
+
+    // Undo steps back one explored move (back to 1...c5), Back to Game returns to 1. e4
+    fireEvent.click(screen.getByRole('button', { name: /undo move/i }));
+    expect(screen.getByTestId('explore-banner')).toHaveTextContent('c5');
+    expect(screen.getByTestId('explore-banner')).not.toHaveTextContent('Nf3');
+
+    fireEvent.click(screen.getByRole('button', { name: /back to game/i }));
+    expect(screen.queryByTestId('explore-banner')).not.toBeInTheDocument();
   });
 });

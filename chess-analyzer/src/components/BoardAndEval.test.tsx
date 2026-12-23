@@ -285,6 +285,29 @@ describe('ChessBoardPanel', () => {
     expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Black/i);
     expect(screen.getByTestId('player-bar-bottom')).toHaveTextContent(/Duke Karl/);
   });
+
+  it('supports highlightMove and bestMoveUciOverride when exploring off-book moves without currentPly', () => {
+    const { container } = render(
+      <ChessBoardPanel
+        {...defaultProps}
+        currentPly={null}
+        highlightMove={{ from: 'g1', to: 'f3' }}
+        bestMoveUciOverride="b8c6"
+        showBestMoveArrow={true}
+      />,
+    );
+
+    expect(screen.queryByTestId('classification-badge')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-square="g1"] > div')).toHaveStyle({
+      backgroundColor: 'rgba(247, 198, 49, 0.35)',
+    });
+    expect(container.querySelector('[data-square="f3"] > div')).toHaveStyle({
+      backgroundColor: 'rgba(247, 198, 49, 0.35)',
+    });
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).not.toBeNull();
+  });
 });
 
 describe('EvalGraph', () => {

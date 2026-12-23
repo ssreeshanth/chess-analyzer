@@ -33,6 +33,8 @@ export interface ChessBoardPanelProps {
   orientation: 'white' | 'black';
   players?: BoardPlayersInfo;
   currentPly?: PlyAnalysis | null;
+  highlightMove?: { from: string; to: string } | null;
+  bestMoveUciOverride?: string | null;
   showBestMoveArrow: boolean;
   showHintArrow?: boolean;
   evalBar?: ReactNode;
@@ -82,6 +84,8 @@ export function ChessBoardPanel({
   orientation,
   players,
   currentPly,
+  highlightMove,
+  bestMoveUciOverride,
   showBestMoveArrow,
   showHintArrow = false,
   evalBar,
@@ -106,7 +110,10 @@ export function ChessBoardPanel({
       : { side: 'Black' as const, name: players.blackName, elo: players.blackElo, isWhite: false }
     : null;
   const isPracticeActive = Boolean(practicePrompt);
-  const bestMoveUci = currentPly?.evalBefore[0]?.bestMoveUci;
+  const bestMoveUci =
+    bestMoveUciOverride !== undefined
+      ? bestMoveUciOverride
+      : currentPly?.evalBefore[0]?.bestMoveUci;
 
   const showArrow = practicePrompt ? Boolean(showHintArrow) : showBestMoveArrow;
   const arrows: Arrow[] =
@@ -122,13 +129,16 @@ export function ChessBoardPanel({
         ]
       : [];
 
-  const squareStyles: Record<string, CSSProperties> =
-    currentPly && !isPracticeActive
-      ? {
-          [currentPly.from]: { backgroundColor: 'rgba(247, 198, 49, 0.35)' },
-          [currentPly.to]: { backgroundColor: 'rgba(247, 198, 49, 0.35)' },
-        }
-      : {};
+  const activeHighlight = !isPracticeActive
+    ? (highlightMove ?? (currentPly ? { from: currentPly.from, to: currentPly.to } : null))
+    : null;
+
+  const squareStyles: Record<string, CSSProperties> = activeHighlight
+    ? {
+        [activeHighlight.from]: { backgroundColor: 'rgba(247, 198, 49, 0.35)' },
+        [activeHighlight.to]: { backgroundColor: 'rgba(247, 198, 49, 0.35)' },
+      }
+    : {};
 
   const badgeMeta =
     currentPly && !isPracticeActive ? CLASSIFICATION_META[currentPly.classification] : null;
