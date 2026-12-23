@@ -132,9 +132,13 @@ function interpolatePiecewise(
   return getY(last);
 }
 
+function roundToNearest50(elo: number): number {
+  return Math.max(100, Math.min(3200, Math.round(elo / 50) * 50));
+}
+
 /**
  * Estimates a Chess.com-style single-game rating from accuracy (0-100),
- * optionally anchored to the player/opponent pre-game Elo and game outcome.
+ * anchored to the player/opponent pre-game Elo and game outcome and rounded to 50.
  */
 export function estimateMatchElo(
   accuracy: number,
@@ -152,11 +156,11 @@ export function estimateMatchElo(
   const outcomeBonus =
     ctx.outcome === 'win'
       ? hasRatedAnchor
-        ? 75
+        ? 100
         : 50
       : ctx.outcome === 'loss'
         ? hasRatedAnchor
-          ? -75
+          ? -100
           : -50
         : 0;
 
@@ -168,12 +172,12 @@ export function estimateMatchElo(
         ? (validOwn + validOpp) / 2
         : (validOpp ?? validOwn ?? 1500);
     const expectedAcc = interpolatePiecewise(anchorElo, ACC_ELO_BENCHMARKS, true);
-    const perfFromAnchor = anchorElo + (clampedAcc - expectedAcc) * 26 + outcomeBonus;
-    const blended = 0.8 * perfFromAnchor + 0.2 * (curveElo + outcomeBonus);
-    return Math.max(100, Math.min(3200, Math.round(blended)));
+    const perfFromAnchor = anchorElo + (clampedAcc - expectedAcc) * 20 + outcomeBonus;
+    const blended = 0.88 * perfFromAnchor + 0.12 * (curveElo + outcomeBonus);
+    return roundToNearest50(blended);
   }
 
-  return Math.max(100, Math.min(3200, Math.round(curveElo + outcomeBonus)));
+  return roundToNearest50(curveElo + outcomeBonus);
 }
 
 /**

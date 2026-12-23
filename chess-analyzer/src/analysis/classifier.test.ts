@@ -497,6 +497,11 @@ describe('estimateMatchElo & calculateRelativeMatchElo', () => {
   });
 
   it('anchors rated games around player/opponent ratings like Chess.com Game Rating', () => {
+    // 500 vs 500: 88% win should land ~1150-1450 (not 1800+)
+    const u500Clean = estimateMatchElo(88, { ownElo: 500, opponentElo: 500, outcome: 'win' });
+    expect(u500Clean).toBeGreaterThanOrEqual(1150);
+    expect(u500Clean).toBeLessThanOrEqual(1450);
+
     // 1000 vs 1000: 83% win should land ~1350-1650 (not 2000+)
     const u1000Win = estimateMatchElo(83, { ownElo: 1000, opponentElo: 1000, outcome: 'win' });
     expect(u1000Win).toBeGreaterThanOrEqual(1350);
@@ -507,10 +512,20 @@ describe('estimateMatchElo & calculateRelativeMatchElo', () => {
     expect(u1500Draw).toBeGreaterThanOrEqual(1350);
     expect(u1500Draw).toBeLessThanOrEqual(1550);
 
-    // 1200 vs 1200: 92% win should land ~1800-2050 (anchored, not 2600)
+    // 1200 vs 1200: 92% win should land ~1750-2000 (anchored, not 2600)
     const u1200Great = estimateMatchElo(92, { ownElo: 1200, opponentElo: 1200, outcome: 'win' });
-    expect(u1200Great).toBeGreaterThanOrEqual(1800);
-    expect(u1200Great).toBeLessThanOrEqual(2050);
+    expect(u1200Great).toBeGreaterThanOrEqual(1750);
+    expect(u1200Great).toBeLessThanOrEqual(2000);
+
+    // 2400 vs 2400: 84% win should remain GM-level (~2200-2450), not collapse below 2200
+    const gmWin = estimateMatchElo(84, { ownElo: 2400, opponentElo: 2400, outcome: 'win' });
+    expect(gmWin).toBeGreaterThanOrEqual(2200);
+    expect(gmWin).toBeLessThanOrEqual(2450);
+
+    // Chess.com Game Rating rounds to multiples of 50
+    expect(u500Clean % 50).toBe(0);
+    expect(u1000Win % 50).toBe(0);
+    expect(gmWin % 50).toBe(0);
   });
 
   it('computes whiteMatchElo, blackMatchElo, relativeDiff, and optional preGameDiff', () => {

@@ -98,9 +98,9 @@ describe('SummaryPanel', () => {
     const { rerender } = render(<SummaryPanel summary={summary} analysisSide="w" />);
 
     expect(screen.getByText(/Paul Morphy/)).toBeInTheDocument();
-    expect(screen.getByText(/2450/)).toBeInTheDocument();
+    expect(screen.getByTestId('summary-player-white')).toHaveTextContent(/2450/);
     expect(screen.getByText(/Duke Karl/)).toBeInTheDocument();
-    expect(screen.getByText(/1900/)).toBeInTheDocument();
+    expect(screen.getByTestId('summary-player-black')).toHaveTextContent(/1900/);
     expect(screen.getByText('94.6%')).toBeInTheDocument();
     expect(screen.getByText('76.2%')).toBeInTheDocument();
     expect(screen.getByText('Philidor Defense')).toBeInTheDocument();
