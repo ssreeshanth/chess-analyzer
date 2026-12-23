@@ -20,12 +20,30 @@ interface MockGain {
   connect: ReturnType<typeof vi.fn>;
 }
 
-function createMockAudioContext() {
+interface MockFilter {
+  type: BiquadFilterType;
+  frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+  Q: { setValueAtTime: ReturnType<typeof vi.fn> };
+  connect: ReturnType<typeof vi.fn>;
+}
+
+interface MockBufferSource {
+  buffer: AudioBuffer | null;
+  connect: ReturnType<typeof vi.fn>;
+  start: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
+}
+
+function createMockAudioContext(options: { withFiltersAndNoise?: boolean } = {}) {
+  const { withFiltersAndNoise = true } = options;
   const oscillators: MockOscillator[] = [];
   const gains: MockGain[] = [];
+  const filters: MockFilter[] = [];
+  const bufferSources: MockBufferSource[] = [];
 
   class MockAudioContext {
     currentTime = 1.0;
+    sampleRate = 44100;
     state: AudioContextState = 'running';
     destination = {} as AudioDestinationNode;
     resume = vi.fn().mockResolvedValue(undefined);
@@ -56,9 +74,41 @@ function createMockAudioContext() {
       gains.push(gain);
       return gain;
     });
+
+    createBiquadFilter = withFiltersAndNoise
+      ? vi.fn(() => {
+          const filter: MockFilter = {
+            type: 'lowpass',
+            frequency: { setValueAtTime: vi.fn() },
+            Q: { setValueAtTime: vi.fn() },
+            connect: vi.fn(),
+          };
+          filters.push(filter);
+          return filter;
+        })
+      : undefined;
+
+    createBuffer = withFiltersAndNoise
+      ? vi.fn((_channels: number, length: number) => ({
+          getChannelData: () => new Float32Array(length),
+        }))
+      : undefined;
+
+    createBufferSource = withFiltersAndNoise
+      ? vi.fn(() => {
+          const src: MockBufferSource = {
+            buffer: null,
+            connect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+          };
+          bufferSources.push(src);
+          return src;
+        })
+      : undefined;
   }
 
-  return { MockAudioContext, oscillators, gains };
+  return { MockAudioContext, oscillators, gains, filters, bufferSources };
 }
 
 describe('chessSounds', () => {
@@ -133,6 +183,31 @@ describe('chessSounds', () => {
 
     expect(new Set([moveFreq, captureFreq, checkFreq, blunderFreq]).size).toBeGreaterThanOrEqual(3);
     expect(castleCount).toBe(2);
+  });
+
+  it('layers filtered wooden noise transients for Chess.com-like board acoustics and handles promotions/checkmate', () => {
+    const { MockAudioContext, oscillators, filters, bufferSources } = createMockAudioContext();
+    globalThis.AudioContext = MockAudioContext as unknown as typeof AudioContext;
+
+    playChessMoveSound({ san: 'e4' });
+    expect(bufferSources.length).toBeGreaterThanOrEqual(1);
+    expect(filters.some((f) => f.type === 'bandpass' || f.type === 'lowpass')).toBe(true);
+
+    const beforePromote = oscillators.length;
+    playChessMoveSound({ san: 'e8=Q' });
+    expect(oscillators.length - beforePromote).toBeGreaterThanOrEqual(2);
+
+    const beforeMate = oscillators.length;
+    playChessMoveSound({ san: 'Rd8#' });
+    expect(oscillators.length - beforeMate).toBeGreaterThanOrEqual(2);
+  });
+
+  it('degrades gracefully when AudioContext lacks filter/noise-buffer helpers', () => {
+    const { MockAudioContext, oscillators } = createMockAudioContext({ withFiltersAndNoise: false });
+    globalThis.AudioContext = MockAudioContext as unknown as typeof AudioContext;
+
+    expect(() => playChessMoveSound({ san: 'Nxd4' })).not.toThrow();
+    expect(oscillators.length).toBeGreaterThanOrEqual(1);
   });
 
   it('produces distinct cues for practice correct and retry sounds', () => {
