@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Chess } from 'chess.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLASSIFICATION_META, type EngineLine } from './types/chess';
 
@@ -262,5 +263,66 @@ describe('App', () => {
     expect(
       screen.getByText(/No mistakes, misses, or blunders found for White\./i),
     ).toBeInTheDocument();
+  });
+
+  it('pins EvalBar and commentary to decisive mate values on checkmate final plies when evalAfter is empty', async () => {
+    mockEvaluateFen.mockImplementation(async (fen) => {
+      if (new Chess(fen).isCheckmate()) {
+        return [];
+      }
+      return [line('e2e4', 20)];
+    });
+
+    render(<App />);
+
+    // 1. White delivers checkmate (Scholar's Mate: 4. Qxf7#)
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+      target: {
+        value: `[White "White"]\n[Black "Black"]\n[Result "1-0"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0`,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: 'End' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Qxf7#/i })).toHaveAttribute('aria-current', 'step');
+    });
+
+    expect(screen.getByTestId('eval-bar-white')).toHaveStyle({ height: '100%' });
+    expect(screen.getByTestId('eval-bar')).toHaveTextContent('M1');
+    const whiteMateCommentary = screen.getByTestId('move-commentary');
+    expect(whiteMateCommentary).not.toHaveTextContent('—');
+    expect(whiteMateCommentary).toHaveTextContent('+M1');
+
+    // 2. Black delivers checkmate (Fool's Mate: 2...Qh4#)
+    fireEvent.click(screen.getByRole('button', { name: /import game/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /pgn/i }), {
+      target: {
+        value: `[White "White"]\n[Black "Black"]\n[Result "0-1"]\n\n1. f3 e5 2. g4 Qh4# 0-1`,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /load pgn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /review game/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('accuracy-card-white')).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: 'End' });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Qh4#/i })).toHaveAttribute('aria-current', 'step');
+    });
+
+    expect(screen.getByTestId('eval-bar-white')).toHaveStyle({ height: '0%' });
+    expect(screen.getByTestId('eval-bar')).toHaveTextContent('M1');
+    const blackMateCommentary = screen.getByTestId('move-commentary');
+    expect(blackMateCommentary).not.toHaveTextContent('—');
+    expect(blackMateCommentary).toHaveTextContent('-M1');
   });
 });

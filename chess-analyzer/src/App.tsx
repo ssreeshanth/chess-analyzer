@@ -210,10 +210,43 @@ function App() {
       ? currentFrame.fenAfter
       : parsedGame.initialFen;
 
+  const currentPlyEvalLine: EngineLine | undefined = useMemo(() => {
+    if (!currentPly) {
+      return undefined;
+    }
+    if (currentPly.evalAfter[0]) {
+      return currentPly.evalAfter[0];
+    }
+    try {
+      const boardAfter = new Chess(currentPly.fenAfter);
+      if (boardAfter.isCheckmate()) {
+        return {
+          pvIndex: 1,
+          bestMoveUci: '',
+          scoreCp: null,
+          mateIn: currentPly.color === 'w' ? 1 : -1,
+          depth: 0,
+        };
+      }
+      if (boardAfter.isDraw()) {
+        return {
+          pvIndex: 1,
+          bestMoveUci: '',
+          scoreCp: 0,
+          mateIn: null,
+          depth: 0,
+        };
+      }
+    } catch {
+      // Ignore invalid FEN and fall back to undefined.
+    }
+    return undefined;
+  }, [currentPly]);
+
   const currentEvalLine: EngineLine | undefined = activeMistake
     ? activeMistake.evalBefore[0]
     : currentPly
-      ? currentPly.evalAfter[0]
+      ? currentPlyEvalLine
       : displayedPlyIndex === 0
         ? summary?.plies[0]?.evalBefore[0]
         : undefined;
@@ -863,7 +896,7 @@ function App() {
                       </div>
                     </div>
                     <span className="shrink-0 rounded bg-[#1f1e1c] px-2 py-0.5 font-mono text-xs font-bold text-[#f0ece6]">
-                      {formatEvalScore(currentPly.evalAfter[0])}
+                      {formatEvalScore(currentPlyEvalLine)}
                     </span>
                   </div>
 
