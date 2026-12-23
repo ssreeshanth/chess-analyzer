@@ -1,0 +1,220 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CLASSIFICATION_META, type EngineLine, type PlyAnalysis } from '../types/chess';
+import { ChessBoardPanel } from './ChessBoardPanel';
+import { EvalBar } from './EvalBar';
+import { EvalGraph } from './EvalGraph';
+
+afterEach(() => {
+  cleanup();
+});
+
+function makeEvalLine(overrides: Partial<EngineLine> = {}): EngineLine {
+  return {
+    pvIndex: 1,
+    bestMoveUci: 'e2e4',
+    scoreCp: 0,
+    mateIn: null,
+    depth: 14,
+    ...overrides,
+  };
+}
+
+function makePly(overrides: Partial<PlyAnalysis> = {}): PlyAnalysis {
+  return {
+    ply: 1,
+    moveNumber: 1,
+    moveSan: 'e4',
+    moveUci: 'e2e4',
+    from: 'e2',
+    to: 'e4',
+    color: 'w',
+    fenBefore: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    fenAfter: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    evalBefore: [makeEvalLine({ bestMoveUci: 'e2e4', scoreCp: 30 })],
+    evalAfter: [makeEvalLine({ bestMoveUci: 'e7e5', scoreCp: 25 })],
+    winProbBefore: 52,
+    winProbAfter: 52,
+    whiteWinProbAfter: 52,
+    accuracy: 100,
+    classification: 'best',
+    ...overrides,
+  };
+}
+
+describe('EvalBar', () => {
+  it('displays +1.5 for scoreCp 150, M3 for mateIn 3, and 0.0 for scoreCp 0', () => {
+    const { rerender } = render(
+      <EvalBar evalLine={makeEvalLine({ scoreCp: 150 })} orientation="white" />,
+    );
+    expect(screen.getByText('+1.5')).toBeInTheDocument();
+
+    rerender(
+      <EvalBar evalLine={makeEvalLine({ scoreCp: null, mateIn: 3 })} orientation="white" />,
+    );
+    expect(screen.getByText('M3')).toBeInTheDocument();
+
+    rerender(<EvalBar evalLine={makeEvalLine({ scoreCp: 0 })} orientation="white" />);
+    expect(screen.getByText('0.0')).toBeInTheDocument();
+  });
+
+  it('displays negative centipawns and negative mate evaluations cleanly', () => {
+    const { rerender } = render(
+      <EvalBar evalLine={makeEvalLine({ scoreCp: -240 })} orientation="black" />,
+    );
+    expect(screen.getByText('-2.4')).toBeInTheDocument();
+
+    rerender(
+      <EvalBar evalLine={makeEvalLine({ scoreCp: null, mateIn: -2 })} orientation="black" />,
+    );
+    expect(screen.getByText('M2')).toBeInTheDocument();
+  });
+
+  it('inverts the white evaluation fill anchor when board orientation flips', () => {
+    const { rerender } = render(
+      <EvalBar evalLine={makeEvalLine({ scoreCp: 150 })} orientation="white" />,
+    );
+    expect(screen.getByTestId('eval-bar-white')).toHaveClass('bottom-0');
+
+    rerender(<EvalBar evalLine={makeEvalLine({ scoreCp: 150 })} orientation="black" />);
+    expect(screen.getByTestId('eval-bar-white')).toHaveClass('top-0');
+  });
+});
+
+describe('ChessBoardPanel', () => {
+  const defaultProps = {
+    fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    orientation: 'white' as const,
+    currentPly: makePly({ to: 'e4', classification: 'brilliant' }),
+    showBestMoveArrow: true,
+    onFlip: vi.fn(),
+    onFirst: vi.fn(),
+    onPrev: vi.fn(),
+    onNext: vi.fn(),
+    onLast: vi.fn(),
+    canPrev: true,
+    canNext: true,
+  };
+
+  it('renders the classification badge symbol and color anchored on the destination square', () => {
+    const { rerender } = render(<ChessBoardPanel {...defaultProps} />);
+
+    const badge = screen.getByTestId('classification-badge');
+    const meta = CLASSIFICATION_META.brilliant;
+    expect(badge).toHaveTextContent(meta.symbol);
+    expect(badge).toHaveStyle({ backgroundColor: meta.color });
+    // e4 in white orientation: file e (col 4 -> right edge 62.5%), rank 4 (row 4 -> top 50%)
+    expect(badge).toHaveStyle({ left: '62.5%', top: '50%' });
+
+    rerender(<ChessBoardPanel {...defaultProps} orientation="black" />);
+    const flippedBadge = screen.getByTestId('classification-badge');
+    // e4 in black orientation: col = 7 - 4 = 3 (right edge 50%), row = 3 (top 37.5%)
+    expect(flippedBadge).toHaveStyle({ left: '50%', top: '37.5%' });
+  });
+
+  it('highlights from/to squares and renders best-move arrow unless hidden or in practice mode', () => {
+    const { container, rerender } = render(<ChessBoardPanel {...defaultProps} />);
+
+    const e2Highlight = container.querySelector('[data-square="e2"] > div');
+    const e4Highlight = container.querySelector('[data-square="e4"] > div');
+    expect(e2Highlight).toHaveStyle({ backgroundColor: 'rgba(247, 198, 49, 0.35)' });
+    expect(e4Highlight).toHaveStyle({ backgroundColor: 'rgba(247, 198, 49, 0.35)' });
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).not.toBeNull();
+
+    rerender(<ChessBoardPanel {...defaultProps} showBestMoveArrow={false} />);
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).toBeNull();
+
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        showBestMoveArrow={true}
+        practicePrompt={{ promptText: 'Find the best move!' }}
+      />,
+    );
+    expect(
+      container.querySelector('[fill="rgba(150, 188, 75, 0.8)"], [stroke="rgba(150, 188, 75, 0.8)"]'),
+    ).toBeNull();
+    expect(container.querySelector('[data-square="e2"] > div')).not.toHaveStyle({
+      backgroundColor: 'rgba(247, 198, 49, 0.35)',
+    });
+  });
+
+  it('hides the classification badge during an active Practice Mistakes prompt', () => {
+    render(
+      <ChessBoardPanel
+        {...defaultProps}
+        practicePrompt={{
+          promptText: 'Find a better move for White!',
+          feedback: { type: 'retry', message: 'Not quite, try again.' },
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId('classification-badge')).not.toBeInTheDocument();
+    expect(screen.getByText('Find a better move for White!')).toBeInTheDocument();
+    expect(screen.getByText('Not quite, try again.')).toBeInTheDocument();
+  });
+
+  it('wires Flip, First, Prev, Next, and Last buttons to callbacks and respects disabled states', () => {
+    const onFlip = vi.fn();
+    const onFirst = vi.fn();
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    const onLast = vi.fn();
+
+    const { rerender } = render(
+      <ChessBoardPanel
+        {...defaultProps}
+        onFlip={onFlip}
+        onFirst={onFirst}
+        onPrev={onPrev}
+        onNext={onNext}
+        onLast={onLast}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /first/i }));
+    fireEvent.click(screen.getByRole('button', { name: /previous/i }));
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    fireEvent.click(screen.getByRole('button', { name: /last/i }));
+    fireEvent.click(screen.getByRole('button', { name: /flip/i }));
+
+    expect(onFirst).toHaveBeenCalledTimes(1);
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onLast).toHaveBeenCalledTimes(1);
+    expect(onFlip).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ChessBoardPanel
+        {...defaultProps}
+        canPrev={false}
+        canNext={false}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /first/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /previous/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /next/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /last/i })).toBeDisabled();
+  });
+});
+
+describe('EvalGraph', () => {
+  it('renders the evaluation graph container for analyzed plies', () => {
+    const plies = [
+      makePly({ ply: 1, whiteWinProbAfter: 54 }),
+      makePly({ ply: 2, moveSan: 'e5', color: 'b', whiteWinProbAfter: 50 }),
+      makePly({ ply: 3, moveNumber: 2, moveSan: 'Qh5', whiteWinProbAfter: 41 }),
+    ];
+
+    render(<EvalGraph plies={plies} currentPlyIndex={2} onSelectPly={vi.fn()} />);
+
+    expect(screen.getByTestId('eval-graph')).toBeInTheDocument();
+  });
+});
