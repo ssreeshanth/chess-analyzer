@@ -297,4 +297,72 @@ describe('ImportModal', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('ignores stale in-flight fetch results and resets loading when switching tabs or closing', async () => {
+    let resolveChessCom!: (games: gameImport.ImportedGame[]) => void;
+    const deferredChessCom = new Promise<gameImport.ImportedGame[]>((resolve) => {
+      resolveChessCom = resolve;
+    });
+    vi.spyOn(gameImport, 'fetchChessComGames').mockReturnValueOnce(deferredChessCom);
+
+    let rejectLichess!: (err: Error) => void;
+    const deferredLichess = new Promise<gameImport.ImportedGame[]>((_, reject) => {
+      rejectLichess = reject;
+    });
+    vi.spyOn(gameImport, 'fetchLichessGames').mockReturnValueOnce(deferredLichess);
+
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ImportModal isOpen={true} onClose={onClose} onLoadPgn={vi.fn()} />,
+    );
+
+    // Start Chess.com fetch
+    fireEvent.click(screen.getByRole('tab', { name: /chess\.com/i }));
+    fireEvent.change(screen.getByRole('textbox', { name: /username/i }), {
+      target: { value: 'hikaru' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /fetch games/i }));
+    expect(screen.getByRole('button', { name: /fetch games/i })).toBeDisabled();
+
+    // Switch to Lichess mid-request
+    fireEvent.click(screen.getByRole('tab', { name: /lichess/i }));
+    expect(screen.getByRole('button', { name: /fetch games/i })).not.toBeDisabled();
+
+    // Resolve stale Chess.com request
+    resolveChessCom([
+      {
+        id: 'stale-cc-1',
+        source: 'chesscom',
+        white: 'hikaru',
+        black: 'magnus',
+        result: '1-0',
+        timeControl: 'blitz',
+        date: '2026-01-01',
+        opening: 'Sicilian Defense',
+        pgn: '1. e4 c5 1-0',
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /fetch games/i })).not.toBeDisabled();
+    });
+    expect(screen.queryByText(/Sicilian Defense/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Start Lichess fetch, then close and reopen modal mid-request
+    fireEvent.change(screen.getByRole('textbox', { name: /username/i }), {
+      target: { value: 'drnykterstein' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /fetch games/i }));
+    expect(screen.getByRole('button', { name: /fetch games/i })).toBeDisabled();
+
+    rerender(<ImportModal isOpen={false} onClose={onClose} onLoadPgn={vi.fn()} />);
+    rerender(<ImportModal isOpen={true} onClose={onClose} onLoadPgn={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /fetch games/i })).not.toBeDisabled();
+
+    rejectLichess(new Error('Stale Lichess error'));
+    await waitFor(() => {
+      expect(screen.queryByText('Stale Lichess error')).not.toBeInTheDocument();
+    });
+  });
 });

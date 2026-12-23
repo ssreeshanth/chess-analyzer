@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Loader2, Search, Sparkles, Upload, X } from 'lucide-react';
 import {
   fetchChessComGames,
@@ -35,13 +35,31 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [fetchedGames, setFetchedGames] = useState<ImportedGame[]>([]);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  const requestIdRef = useRef(0);
+
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    if (!isOpen) {
+      setLoading(false);
+    }
+  }
+
+  const handleClose = () => {
+    requestIdRef.current += 1;
+    setLoading(false);
+    onClose();
+  };
 
   useEffect(() => {
     if (!isOpen) {
+      requestIdRef.current += 1;
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        requestIdRef.current += 1;
+        setLoading(false);
         onClose();
       }
     };
@@ -49,12 +67,20 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    return () => {
+      requestIdRef.current += 1;
+    };
+  }, []);
+
   if (!isOpen) {
     return null;
   }
 
   const handleTabChange = (tab: ImportTab) => {
+    requestIdRef.current += 1;
     setActiveTab(tab);
+    setLoading(false);
     setPgnError(null);
     setFetchError(null);
     setFetchedGames([]);
@@ -69,34 +95,44 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
     }
     setPgnError(null);
     onLoadPgn(trimmed);
-    onClose();
+    handleClose();
   };
 
   const handleFetchGames = async (event: FormEvent) => {
     event.preventDefault();
+    const requestId = ++requestIdRef.current;
+    const sourceTab = activeTab;
     setFetchError(null);
     setLoading(true);
     try {
       const games =
-        activeTab === 'chesscom'
+        sourceTab === 'chesscom'
           ? await fetchChessComGames(username)
           : await fetchLichessGames(username);
+      if (requestIdRef.current !== requestId) {
+        return;
+      }
       setFetchedGames(games);
       if (games.length === 0) {
         setFetchError('No recent games with PGN found for this user.');
       }
     } catch (err) {
+      if (requestIdRef.current !== requestId) {
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Failed to fetch games.';
       setFetchError(message);
       setFetchedGames([]);
     } finally {
-      setLoading(false);
+      if (requestIdRef.current === requestId) {
+        setLoading(false);
+      }
     }
   };
 
   const handleSelectGame = (game: ImportedGame) => {
     onLoadPgn(game.pgn, `${game.white} vs ${game.black}`);
-    onClose();
+    handleClose();
   };
 
   return (
@@ -107,7 +143,7 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
       aria-labelledby="import-modal-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          onClose();
+          handleClose();
         }
       }}
     >
@@ -119,7 +155,7 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close"
             className="rounded p-1 text-[#bab5ad] transition-colors hover:bg-[#312e2b] hover:text-[#f0ece6]"
           >
