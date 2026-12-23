@@ -209,14 +209,45 @@ function formatLichessTimeControl(
   return speed || 'Correspondence';
 }
 
+const MAX_USERNAME_LENGTH = 64;
+const MAX_LICHESS_RESPONSE_CHARS = 5_000_000;
+
+function validateUsername(username: string, provider: string): string {
+  const trimmed = username.trim();
+  if (!trimmed) {
+    throw new Error(`Please enter a ${provider} username.`);
+  }
+  if (trimmed.length > MAX_USERNAME_LENGTH) {
+    throw new Error(`${provider} username is too long (maximum ${MAX_USERNAME_LENGTH} characters).`);
+  }
+  return trimmed;
+}
+
+function assertTrustedChessComArchiveUrl(rawUrl: unknown): string {
+  if (typeof rawUrl !== 'string') {
+    throw new Error('Untrusted or invalid archive URL returned by Chess.com.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Untrusted or invalid archive URL returned by Chess.com.');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'api.chess.com' ||
+    !parsed.pathname.startsWith('/pub/player/')
+  ) {
+    throw new Error('Untrusted or invalid archive URL returned by Chess.com.');
+  }
+  return parsed.toString();
+}
+
 export async function fetchChessComGames(
   username: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ImportedGame[]> {
-  const trimmed = username.trim();
-  if (!trimmed) {
-    throw new Error('Please enter a Chess.com username.');
-  }
+  const trimmed = validateUsername(username, 'Chess.com');
 
   const normalized = trimmed.toLowerCase();
   const archivesUrl = `https://api.chess.com/pub/player/${encodeURIComponent(normalized)}/games/archives`;
@@ -236,7 +267,7 @@ export async function fetchChessComGames(
     throw new Error(`No Chess.com game archives found for "${trimmed}".`);
   }
 
-  const latestArchiveUrl = archives[archives.length - 1];
+  const latestArchiveUrl = assertTrustedChessComArchiveUrl(archives[archives.length - 1]);
   const gamesRes = await fetchImpl(latestArchiveUrl);
 
   if (!gamesRes.ok) {
@@ -277,10 +308,7 @@ export async function fetchLichessGames(
   username: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<ImportedGame[]> {
-  const trimmed = username.trim();
-  if (!trimmed) {
-    throw new Error('Please enter a Lichess username.');
-  }
+  const trimmed = validateUsername(username, 'Lichess');
 
   const url = `https://lichess.org/api/games/user/${encodeURIComponent(trimmed)}?max=20&pgnInJson=true&opening=true`;
   const res = await fetchImpl(url, {
@@ -295,13 +323,22 @@ export async function fetchLichessGames(
   }
 
   const text = await res.text();
+  if (text.length > MAX_LICHESS_RESPONSE_CHARS) {
+    throw new Error('Lichess response payload is too large to parse safely.');
+  }
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
   const parsedGames = lines
-    .map((line) => JSON.parse(line) as LichessGame)
+    .map((line) => {
+      try {
+        return JSON.parse(line) as LichessGame;
+      } catch {
+        throw new Error('Received invalid JSON response from Lichess API.');
+      }
+    })
     .filter((g): g is LichessGame & { pgn: string } => typeof g.pgn === 'string' && g.pgn.trim().length > 0)
     .slice(0, 20);
 

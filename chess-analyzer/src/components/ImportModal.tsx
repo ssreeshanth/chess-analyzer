@@ -207,6 +207,7 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
                 id="pgn-textarea"
                 aria-label="PGN"
                 rows={8}
+                maxLength={250000}
                 value={pgnText}
                 onChange={(e) => {
                   setPgnText(e.target.value);
@@ -238,6 +239,7 @@ export function ImportModal({ isOpen, onClose, onLoadPgn }: ImportModalProps) {
                 <input
                   type="text"
                   aria-label="Username"
+                  maxLength={64}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder={

@@ -379,4 +379,24 @@ describe('StockfishWorker', () => {
     fallbackWorker.emitMessage('readyok');
     await initPromise;
   });
+
+  it('rejects malformed FENs with control/newline characters (UCI injection) and invalid depth values', async () => {
+    const fake = createFakeWorker();
+    const sf = new StockfishWorker(() => fake.worker);
+    const initPromise = sf.init();
+    fake.emitMessage('readyok');
+    await initPromise;
+
+    await expect(
+      sf.evaluateFen('8/8/8/8/8/8/8/4K2k w - - 0 1\nsetoption name Threads value 8', 12),
+    ).rejects.toThrow(/invalid fen/i);
+
+    await expect(
+      sf.evaluateFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', Number.NaN),
+    ).rejects.toThrow(/invalid depth/i);
+
+    await expect(
+      sf.evaluateFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', 99),
+    ).rejects.toThrow(/invalid depth/i);
+  });
 });

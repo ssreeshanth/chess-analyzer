@@ -86,4 +86,10 @@ describe('OPENING_BOOK and matchOpening', () => {
       }
     }
   });
+
+  it('does not resolve Object.prototype keys like constructor or toString', () => {
+    expect(matchOpening(['toString'])).toEqual({ isBook: false });
+    expect(matchOpening(['constructor'])).toEqual({ isBook: false });
+    expect(matchOpening(['__proto__'])).toEqual({ isBook: false });
+  });
 });

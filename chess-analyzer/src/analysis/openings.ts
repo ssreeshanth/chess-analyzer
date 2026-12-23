@@ -141,11 +141,9 @@ export function matchOpening(sanMoves: string[]): OpeningMatch {
   }
 
   const key = sanMoves.join(' ');
-  const name = OPENING_BOOK[key];
-
-  if (name === undefined) {
+  if (!Object.hasOwn(OPENING_BOOK, key)) {
     return { isBook: false };
   }
 
-  return { isBook: true, name };
+  return { isBook: true, name: OPENING_BOOK[key] };
 }

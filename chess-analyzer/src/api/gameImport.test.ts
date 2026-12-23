@@ -254,4 +254,49 @@ describe('fetchLichessGames', () => {
       fetchLichessGames('missing_user', mockFetch as unknown as typeof fetch),
     ).rejects.toThrow(/404|not found/i);
   });
+
+  it('rejects untrusted Chess.com archive URLs (origin/path check) and overly long usernames', async () => {
+    const mockFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        archives: ['https://evil.attacker.example/steal-data'],
+      }),
+    });
+
+    await expect(
+      fetchChessComGames('hikaru', mockFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/untrusted|invalid archive/i);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    const longUser = 'a'.repeat(65);
+    await expect(
+      fetchChessComGames(longUser, mockFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/username/i);
+    await expect(
+      fetchLichessGames(longUser, mockFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/username/i);
+  });
+
+  it('wraps malformed Lichess NDJSON payloads with a friendly error and rejects oversized responses', async () => {
+    const badFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => 'not-json-at-all',
+    });
+
+    await expect(
+      fetchLichessGames('hikaru', badFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/invalid.*response|lichess/i);
+
+    const hugeFetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => 'x'.repeat(6_000_000),
+    });
+
+    await expect(
+      fetchLichessGames('hikaru', hugeFetch as unknown as typeof fetch),
+    ).rejects.toThrow(/too large/i);
+  });
 });

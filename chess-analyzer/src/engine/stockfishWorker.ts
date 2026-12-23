@@ -2,6 +2,28 @@ import type { EngineLine } from '../types/chess';
 
 const LOCAL_STOCKFISH_JS_PATH = '/stockfish/stockfish.js';
 const LOCAL_STOCKFISH_WASM_PATH = '/stockfish/stockfish.wasm';
+const MIN_SEARCH_DEPTH = 1;
+const MAX_SEARCH_DEPTH = 30;
+const MAX_FEN_LENGTH = 128;
+
+function isValidSafeFen(fen: string): boolean {
+  const trimmed = fen.trim();
+  if (!trimmed || trimmed.length > MAX_FEN_LENGTH) {
+    return false;
+  }
+  // Reject newlines and ASCII control chars so FEN cannot inject UCI commands.
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return false;
+    }
+  }
+  const fields = trimmed.split(/\s+/);
+  if (fields.length < 4 || fields.length > 6) {
+    return false;
+  }
+  return fields[1] === 'w' || fields[1] === 'b';
+}
 
 function createAbortError(message = 'Analysis aborted'): Error {
   const err = new Error(message);
@@ -146,6 +168,16 @@ export class StockfishWorker {
     if (this.terminated) {
       return Promise.reject(new Error('StockfishWorker has been terminated'));
     }
+    if (!isValidSafeFen(fen)) {
+      return Promise.reject(new Error('Invalid FEN input'));
+    }
+    if (!Number.isInteger(depth) || depth < MIN_SEARCH_DEPTH || depth > MAX_SEARCH_DEPTH) {
+      return Promise.reject(
+        new Error(`Invalid depth: expected integer between ${MIN_SEARCH_DEPTH} and ${MAX_SEARCH_DEPTH}`),
+      );
+    }
+
+    const sanitizedFen = fen.trim();
 
     if (!this.initPromise) {
       void this.init().catch(() => {
@@ -154,7 +186,7 @@ export class StockfishWorker {
     }
 
     return new Promise<EngineLine[]>((resolve, reject) => {
-      this.jobQueue.push({ fen, depth, resolve, reject });
+      this.jobQueue.push({ fen: sanitizedFen, depth, resolve, reject });
       void this.processQueue();
     });
   }

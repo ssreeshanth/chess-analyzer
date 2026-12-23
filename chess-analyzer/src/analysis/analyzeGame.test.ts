@@ -332,4 +332,9 @@ describe('analyzeGame', () => {
     });
     expect(engine.evaluateFen).not.toHaveBeenCalled();
   });
+
+  it('rejects oversized PGN inputs cleanly to prevent main-thread DoS', () => {
+    const hugePgn = '1. e4 e5 '.repeat(30_000);
+    expect(() => parsePgnPositions(hugePgn)).toThrow(/too large|maximum/i);
+  });
 });

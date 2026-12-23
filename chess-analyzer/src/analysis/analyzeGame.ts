@@ -55,6 +55,8 @@ export interface AnalyzeGameOptions {
 
 const STANDARD_STARTING_POSITION =
   'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+const MAX_PGN_LENGTH = 250_000;
+const MAX_PLIES = 600;
 
 function createAbortError(message = 'Analysis aborted'): Error {
   const err = new Error(message);
@@ -87,6 +89,9 @@ export function parsePgnPositions(pgn: string): ParsedPgnPositions {
   if (!trimmed) {
     throw new Error('PGN is empty. Please paste a valid PGN.');
   }
+  if (trimmed.length > MAX_PGN_LENGTH) {
+    throw new Error(`PGN is too large (maximum ${MAX_PGN_LENGTH.toLocaleString()} characters).`);
+  }
 
   const chess = new Chess();
   try {
@@ -99,6 +104,9 @@ export function parsePgnPositions(pgn: string): ParsedPgnPositions {
   const history = chess.history({ verbose: true });
   if (history.length === 0) {
     throw new Error('PGN contains no moves to analyze.');
+  }
+  if (history.length > MAX_PLIES) {
+    throw new Error(`PGN exceeds the maximum supported length of ${MAX_PLIES} moves.`);
   }
 
   const rawHeaders = chess.getHeaders();
