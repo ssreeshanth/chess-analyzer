@@ -81,8 +81,11 @@ export function ChessBoardPanel({
   const isPracticeActive = Boolean(practicePrompt);
   const bestMoveUci = currentPly?.evalBefore[0]?.bestMoveUci;
 
+  const showHintArrow = practicePrompt?.feedback?.type === 'hint';
   const arrows: Arrow[] =
-    showBestMoveArrow && !isPracticeActive && bestMoveUci && bestMoveUci.length >= 4
+    ((showBestMoveArrow && !isPracticeActive) || showHintArrow) &&
+    bestMoveUci &&
+    bestMoveUci.length >= 4
       ? [
           {
             startSquare: bestMoveUci.slice(0, 2),

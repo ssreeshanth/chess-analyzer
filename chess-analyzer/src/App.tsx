@@ -1,122 +1,1013 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Chess, type Square } from 'chess.js';
+import {
+  AlertTriangle,
+  Crown,
+  Eye,
+  Lightbulb,
+  Loader2,
+  Play,
+  SkipForward,
+  Target,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  analyzeGame,
+  parsePgnPositions,
+  type ParsedMoveFrame,
+  type ParsedPgnPositions,
+} from './analysis/analyzeGame';
+import { expectedPointsForSide } from './analysis/classifier';
+import { SAMPLE_GAMES } from './api/gameImport';
+import { ChessBoardPanel, type PracticePromptState } from './components/ChessBoardPanel';
+import { EvalBar } from './components/EvalBar';
+import { EvalGraph } from './components/EvalGraph';
+import { ImportModal } from './components/ImportModal';
+import { MoveList } from './components/MoveList';
+import { SummaryPanel } from './components/SummaryPanel';
+import { StockfishWorker } from './engine/stockfishWorker';
+import {
+  CLASSIFICATION_META,
+  type AnalysisSide,
+  type EngineLine,
+  type GameReviewSummary,
+} from './types/chess';
 
-function App() {
-  const [count, setCount] = useState(0)
+const DEFAULT_DEPTH = 14;
+const DEPTH_OPTIONS = [12, 14, 16, 18] as const;
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+const SIDE_OPTIONS: { value: AnalysisSide; label: string }[] = [
+  { value: 'w', label: 'White' },
+  { value: 'b', label: 'Black' },
+  { value: 'both', label: 'Both' },
+];
 
-      <div className="ticks"></div>
+const SIDE_LABELS: Record<AnalysisSide, string> = {
+  w: 'White',
+  b: 'Black',
+  both: 'Both',
+};
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function formatEvalScore(line?: EngineLine): string {
+  if (!line) {
+    return '—';
+  }
+  if (line.mateIn !== null) {
+    return line.mateIn > 0 ? `+M${line.mateIn}` : `-M${Math.abs(line.mateIn)}`;
+  }
+  const pawns = (line.scoreCp ?? 0) / 100;
+  if (Math.abs(pawns) < 0.05) {
+    return '0.0';
+  }
+  return pawns > 0 ? `+${pawns.toFixed(1)}` : pawns.toFixed(1);
 }
 
-export default App
+function formatUciToSan(fen: string, uci?: string): string | null {
+  if (!uci || uci.length < 4) {
+    return null;
+  }
+  try {
+    const board = new Chess(fen);
+    const move = board.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci[4] as 'q' | 'r' | 'b' | 'n' | undefined,
+    });
+    return move ? move.san : uci;
+  } catch {
+    return uci;
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+interface PreReviewRow {
+  moveNumber: number;
+  white?: ParsedMoveFrame;
+  black?: ParsedMoveFrame;
+}
+
+function groupFramesIntoRows(frames: ParsedMoveFrame[]): PreReviewRow[] {
+  const rows: PreReviewRow[] = [];
+  for (const frame of frames) {
+    if (frame.color === 'w') {
+      rows.push({ moveNumber: frame.moveNumber, white: frame });
+    } else {
+      const last = rows[rows.length - 1];
+      if (last && last.moveNumber === frame.moveNumber && !last.black) {
+        last.black = frame;
+      } else {
+        rows.push({ moveNumber: frame.moveNumber, black: frame });
+      }
+    }
+  }
+  return rows;
+}
+
+function App() {
+  const initialSample = SAMPLE_GAMES[0];
+  const [rawPgn, setRawPgn] = useState<string>(initialSample.pgn);
+  const [parsedGame, setParsedGame] = useState<ParsedPgnPositions>(() =>
+    parsePgnPositions(initialSample.pgn),
+  );
+  const [gameTitle, setGameTitle] = useState<string>('Opera Game');
+  const [currentPlyIndex, setCurrentPlyIndex] = useState<number>(0);
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [analysisSide, setAnalysisSide] = useState<AnalysisSide>('both');
+  const [depth, setDepth] = useState<number>(DEFAULT_DEPTH);
+  const [showBestMoveArrow, setShowBestMoveArrow] = useState<boolean>(true);
+
+  const [summary, setSummary] = useState<GameReviewSummary | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+
+  const [engineStatus, setEngineStatus] = useState<'initializing' | 'ready' | 'error'>(
+    'initializing',
+  );
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [gameError, setGameError] = useState<string | null>(null);
+  const [isImportOpen, setIsImportOpen] = useState<boolean>(false);
+
+  const [isPracticeMode, setIsPracticeMode] = useState<boolean>(false);
+  const [practiceIndex, setPracticeIndex] = useState<number>(0);
+  const [practiceFeedback, setPracticeFeedback] = useState<PracticePromptState['feedback']>(null);
+  const [practiceSolved, setPracticeSolved] = useState<boolean>(false);
+  const [practiceSolvedFen, setPracticeSolvedFen] = useState<string | null>(null);
+  const [practiceRevealed, setPracticeRevealed] = useState<boolean>(false);
+
+  const workerRef = useRef<StockfishWorker | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const preReviewActiveRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const worker = new StockfishWorker();
+    workerRef.current = worker;
+
+    worker
+      .init()
+      .then(() => {
+        if (cancelled) return;
+        setEngineStatus('ready');
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const message =
+          err instanceof Error ? err.message : 'Failed to initialize Stockfish engine.';
+        setEngineStatus('error');
+        setEngineError(message);
+      });
+
+    return () => {
+      cancelled = true;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      worker.terminate();
+      if (workerRef.current === worker) {
+        workerRef.current = null;
+      }
+    };
+  }, []);
+
+  const totalPlies = parsedGame.frames.length;
+
+  const practiceMistakes = useMemo(() => {
+    if (!summary) {
+      return [];
+    }
+    return summary.plies.filter(
+      (ply) =>
+        (ply.classification === 'mistake' ||
+          ply.classification === 'miss' ||
+          ply.classification === 'blunder') &&
+        (analysisSide === 'both' || ply.color === analysisSide),
+    );
+  }, [summary, analysisSide]);
+
+  const effectivePracticeIndex =
+    practiceMistakes.length > 0 ? Math.min(practiceIndex, practiceMistakes.length - 1) : 0;
+  const activeMistake =
+    isPracticeMode && practiceMistakes.length > 0
+      ? practiceMistakes[effectivePracticeIndex]
+      : null;
+
+  const displayedPlyIndex = activeMistake ? activeMistake.ply : currentPlyIndex;
+  const currentFrame =
+    displayedPlyIndex > 0 ? parsedGame.frames[displayedPlyIndex - 1] ?? null : null;
+  const currentPly =
+    displayedPlyIndex > 0
+      ? (summary?.plies.find((p) => p.ply === displayedPlyIndex) ?? null)
+      : null;
+
+  const displayFen = activeMistake
+    ? practiceSolved && practiceSolvedFen
+      ? practiceSolvedFen
+      : activeMistake.fenBefore
+    : currentFrame
+      ? currentFrame.fenAfter
+      : parsedGame.initialFen;
+
+  const currentEvalLine: EngineLine | undefined = activeMistake
+    ? activeMistake.evalBefore[0]
+    : currentPly
+      ? currentPly.evalAfter[0]
+      : displayedPlyIndex === 0
+        ? summary?.plies[0]?.evalBefore[0]
+        : undefined;
+
+  const resetPracticeAttempt = useCallback(() => {
+    setPracticeFeedback(null);
+    setPracticeSolved(false);
+    setPracticeSolvedFen(null);
+    setPracticeRevealed(false);
+  }, []);
+
+  const exitPractice = useCallback(() => {
+    setIsPracticeMode(false);
+    resetPracticeAttempt();
+  }, [resetPracticeAttempt]);
+
+  const goToPly = useCallback(
+    (plyIndex: number) => {
+      const clamped = Math.max(0, Math.min(totalPlies, plyIndex));
+      if (isPracticeMode) {
+        exitPractice();
+      }
+      setCurrentPlyIndex(clamped);
+    },
+    [totalPlies, isPracticeMode, exitPractice],
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isImportOpen || event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        goToPly(displayedPlyIndex - 1);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        goToPly(displayedPlyIndex + 1);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        goToPly(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        goToPly(totalPlies);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isImportOpen, displayedPlyIndex, totalPlies, goToPly]);
+
+  useEffect(() => {
+    if (!summary || summary.plies.length === 0) {
+      preReviewActiveRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [currentPlyIndex, summary]);
+
+  const handleLoadPgn = useCallback(
+    (pgn: string, title?: string) => {
+      try {
+        const nextParsed = parsePgnPositions(pgn);
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+
+        setRawPgn(pgn);
+        setParsedGame(nextParsed);
+        setGameTitle(title?.trim() || `${nextParsed.headers.White} vs ${nextParsed.headers.Black}`);
+        setCurrentPlyIndex(0);
+        setSummary(null);
+        setIsAnalyzing(false);
+        setProgress(null);
+        setGameError(null);
+        exitPractice();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to parse PGN.';
+        setGameError(message);
+      }
+    },
+    [exitPractice],
+  );
+
+  const handleReviewGame = useCallback(async () => {
+    const worker = workerRef.current;
+    if (!worker) {
+      setEngineStatus('error');
+      setEngineError('Stockfish engine worker is unavailable.');
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    exitPractice();
+    setGameError(null);
+    setSummary(null);
+    setIsAnalyzing(true);
+    setProgress({ done: 0, total: totalPlies + 1 });
+
+    try {
+      await worker.init();
+      if (controller.signal.aborted || abortControllerRef.current !== controller) {
+        return;
+      }
+      setEngineStatus('ready');
+      setEngineError(null);
+
+      const finalSummary = await analyzeGame(rawPgn, worker, {
+        depth,
+        signal: controller.signal,
+        onProgress: (done, total, summarySoFar) => {
+          if (controller.signal.aborted || abortControllerRef.current !== controller) {
+            return;
+          }
+          setProgress({ done, total });
+          if (summarySoFar) {
+            setSummary(summarySoFar);
+          }
+        },
+      });
+
+      if (controller.signal.aborted || abortControllerRef.current !== controller) {
+        return;
+      }
+      setSummary(finalSummary);
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted) {
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'Game analysis failed.';
+      setGameError(message);
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setIsAnalyzing(false);
+        setProgress(null);
+      }
+    }
+  }, [rawPgn, depth, totalPlies, exitPractice]);
+
+  const handleCancelAnalysis = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
+
+  const handleSideChange = useCallback(
+    (side: AnalysisSide) => {
+      setAnalysisSide(side);
+      if (side === 'w') {
+        setOrientation('white');
+      } else if (side === 'b') {
+        setOrientation('black');
+      }
+
+      if (isPracticeMode && summary) {
+        setPracticeIndex(0);
+        resetPracticeAttempt();
+        const filtered = summary.plies.filter(
+          (ply) =>
+            (ply.classification === 'mistake' ||
+              ply.classification === 'miss' ||
+              ply.classification === 'blunder') &&
+            (side === 'both' || ply.color === side),
+        );
+        if (filtered.length > 0) {
+          setCurrentPlyIndex(filtered[0].ply);
+        }
+      }
+    },
+    [isPracticeMode, summary, resetPracticeAttempt],
+  );
+
+  const handleTogglePractice = useCallback(() => {
+    if (isPracticeMode) {
+      exitPractice();
+      return;
+    }
+    if (!summary || summary.plies.length === 0) {
+      return;
+    }
+    setIsPracticeMode(true);
+    setPracticeIndex(0);
+    resetPracticeAttempt();
+    if (practiceMistakes.length > 0) {
+      setCurrentPlyIndex(practiceMistakes[0].ply);
+    }
+  }, [isPracticeMode, summary, practiceMistakes, exitPractice, resetPracticeAttempt]);
+
+  const handlePracticeDrop = useCallback(
+    (sourceSquare: string, targetSquare: string): boolean => {
+      if (!activeMistake || practiceSolved) {
+        return false;
+      }
+
+      try {
+        const board = new Chess(activeMistake.fenBefore);
+        const piece = board.get(sourceSquare as Square);
+        const isPromotion =
+          piece?.type === 'p' && (targetSquare[1] === '8' || targetSquare[1] === '1');
+        const move = board.move({
+          from: sourceSquare,
+          to: targetSquare,
+          promotion: isPromotion ? 'q' : undefined,
+        });
+        if (!move) {
+          return false;
+        }
+
+        const userUci = `${move.from}${move.to}${move.promotion ?? ''}`;
+        const topLine = activeMistake.evalBefore[0];
+        const secondLine = activeMistake.evalBefore[1];
+
+        const matchesTop = Boolean(topLine && userUci === topLine.bestMoveUci);
+        const matchesCloseSecond = Boolean(
+          topLine &&
+            secondLine &&
+            userUci === secondLine.bestMoveUci &&
+            expectedPointsForSide(topLine, activeMistake.color) -
+              expectedPointsForSide(secondLine, activeMistake.color) <=
+              2,
+        );
+
+        if (userUci !== activeMistake.moveUci && (matchesTop || matchesCloseSecond)) {
+          const bestSan =
+            formatUciToSan(activeMistake.fenBefore, topLine?.bestMoveUci) ?? move.san;
+          setPracticeSolved(true);
+          setPracticeSolvedFen(board.fen());
+          setPracticeRevealed(true);
+          setPracticeFeedback({
+            type: 'correct',
+            message: matchesTop
+              ? `Great! You found the best move (${bestSan}).`
+              : `Great! ${move.san} is a top move (engine #1: ${bestSan}).`,
+          });
+          return true;
+        }
+
+        setPracticeFeedback({
+          type: 'retry',
+          message: 'Not the best move — try again or click Show Best.',
+        });
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    [activeMistake, practiceSolved],
+  );
+
+  const handleShowBest = useCallback(() => {
+    if (!activeMistake) {
+      return;
+    }
+    const bestMoveUci = activeMistake.evalBefore[0]?.bestMoveUci;
+    const bestSan = formatUciToSan(activeMistake.fenBefore, bestMoveUci) ?? bestMoveUci;
+    setPracticeRevealed(true);
+    setPracticeFeedback({
+      type: 'hint',
+      message: bestMoveUci
+        ? `Best move: ${bestSan} (${bestMoveUci}).`
+        : 'No engine recommendation available.',
+    });
+  }, [activeMistake]);
+
+  const handleNextMistake = useCallback(() => {
+    if (practiceMistakes.length <= 1) {
+      return;
+    }
+    const nextIdx = (effectivePracticeIndex + 1) % practiceMistakes.length;
+    setPracticeIndex(nextIdx);
+    resetPracticeAttempt();
+    setCurrentPlyIndex(practiceMistakes[nextIdx].ply);
+  }, [practiceMistakes, effectivePracticeIndex, resetPracticeAttempt]);
+
+  const practicePrompt: PracticePromptState | null = activeMistake
+    ? {
+        promptText: `Mistake ${effectivePracticeIndex + 1} of ${practiceMistakes.length} — ${
+          activeMistake.color === 'w' ? 'White' : 'Black'
+        } to move (Move ${activeMistake.moveNumber}${
+          activeMistake.color === 'w' ? '.' : '...'
+        }). Find the best move!`,
+        feedback: practiceFeedback,
+      }
+    : null;
+
+  const hasAnalyzedPlies = Boolean(summary && summary.plies.length > 0);
+  const preReviewRows = useMemo(
+    () => groupFramesIntoRows(parsedGame.frames),
+    [parsedGame.frames],
+  );
+
+  const bestMoveUciForCommentary = currentPly?.evalBefore[0]?.bestMoveUci;
+  const bestMoveSanForCommentary =
+    currentPly && bestMoveUciForCommentary && bestMoveUciForCommentary !== currentPly.moveUci
+      ? formatUciToSan(currentPly.fenBefore, bestMoveUciForCommentary)
+      : null;
+
+  const progressPercent = progress
+    ? Math.min(100, Math.round((progress.done / Math.max(1, progress.total)) * 100))
+    : 0;
+
+  return (
+    <div className="min-h-screen bg-[#1f1e1c] text-[#f0ece6]">
+      {/* Header Bar */}
+      <header className="sticky top-0 z-30 border-b border-[#312e2b] bg-[#262421]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          {/* Branding + Game Title */}
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#81b64c] text-[#1f1e1c] shadow">
+                <Crown className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="leading-tight">
+                <h1 className="text-sm font-bold tracking-tight text-[#f0ece6]">
+                  Chess Analyzer
+                </h1>
+                <p
+                  className="max-w-[200px] truncate text-[11px] text-[#bab5ad]"
+                  title={gameTitle}
+                >
+                  {gameTitle}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsImportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#3c3834] bg-[#312e2b] px-3 py-1.5 text-xs font-semibold text-[#f0ece6] transition-colors hover:bg-[#3d3935]"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              Import Game
+            </button>
+
+            {/* Analyze Side Segmented Selector */}
+            <div
+              role="group"
+              aria-label="Analyze Side"
+              className="inline-flex overflow-hidden rounded-md border border-[#3c3834] bg-[#1f1e1c] p-0.5"
+            >
+              {SIDE_OPTIONS.map((option) => {
+                const active = analysisSide === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleSideChange(option.value)}
+                    className={`rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-[#81b64c] text-[#1f1e1c]'
+                        : 'text-[#bab5ad] hover:bg-[#312e2b] hover:text-[#f0ece6]'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Depth Selector */}
+            <label className="inline-flex items-center gap-1.5 rounded-md border border-[#3c3834] bg-[#1f1e1c] px-2.5 py-1 text-xs text-[#bab5ad]">
+              <span className="font-medium">Depth</span>
+              <select
+                aria-label="Depth"
+                value={depth}
+                onChange={(e) => setDepth(Number(e.target.value))}
+                disabled={isAnalyzing}
+                className="bg-transparent font-semibold text-[#f0ece6] focus:outline-none disabled:opacity-50"
+              >
+                {DEPTH_OPTIONS.map((d) => (
+                  <option key={d} value={d} className="bg-[#262421] text-[#f0ece6]">
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* Review Game / Cancel */}
+            {isAnalyzing ? (
+              <button
+                type="button"
+                onClick={handleCancelAnalysis}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#ca3431] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#de3e3b]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleReviewGame();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#81b64c] px-3.5 py-1.5 text-xs font-bold text-[#1f1e1c] shadow transition-colors hover:bg-[#95c95f]"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                Review Game
+              </button>
+            )}
+
+            {/* Practice Mistakes Toggle */}
+            <button
+              type="button"
+              aria-pressed={isPracticeMode}
+              disabled={!hasAnalyzedPlies || isAnalyzing}
+              title={
+                hasAnalyzedPlies
+                  ? 'Drill your mistakes, misses, and blunders'
+                  : 'Review the game first to practice mistakes'
+              }
+              onClick={handleTogglePractice}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                isPracticeMode
+                  ? 'border-[#e6912c] bg-[#e6912c]/20 text-[#f6b15c]'
+                  : 'border-[#3c3834] bg-[#312e2b] text-[#f0ece6] hover:bg-[#3d3935]'
+              }`}
+            >
+              <Target className="h-3.5 w-3.5" aria-hidden="true" />
+              Practice Mistakes
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto flex max-w-[1440px] flex-col gap-3 p-4">
+        {/* Engine Status Banner */}
+        {engineStatus === 'error' && engineError ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-lg border border-[#ca3431]/60 bg-[#ca3431]/15 px-3.5 py-2 text-xs text-[#ffb0a8]"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[#ff7769]" aria-hidden="true" />
+              <span>Engine unavailable: {engineError}</span>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Game / Analysis Error Banner */}
+        {gameError ? (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-lg border border-[#e6912c]/60 bg-[#e6912c]/15 px-3.5 py-2 text-xs text-[#f6b15c]"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{gameError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGameError(null)}
+              aria-label="Dismiss error"
+              className="rounded p-0.5 hover:bg-[#e6912c]/20"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : null}
+
+        {/* Live Progress Bar */}
+        {isAnalyzing && progress ? (
+          <div className="rounded-lg border border-[#312e2b] bg-[#262421] px-3.5 py-2.5">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="flex items-center gap-2 font-medium text-[#f0ece6]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#81b64c]" aria-hidden="true" />
+                Analyzing move {progress.done} of {progress.total}...
+              </span>
+              <span className="font-mono text-[#bab5ad]">{progressPercent}%</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#1f1e1c]">
+              <div
+                className="h-full rounded-full bg-[#81b64c] transition-all duration-200 ease-out"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        {/* Practice Mode Empty State */}
+        {isPracticeMode && practiceMistakes.length === 0 ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-[#81b64c]/50 bg-[#2b3025] px-4 py-2.5 text-xs text-[#d7ebb8]">
+            <span>
+              No mistakes, misses, or blunders found for {SIDE_LABELS[analysisSide]}.
+            </span>
+            <button
+              type="button"
+              onClick={exitPractice}
+              className="rounded bg-[#312e2b] px-2.5 py-1 font-semibold text-[#f0ece6] hover:bg-[#3d3935]"
+            >
+              Exit Practice
+            </button>
+          </div>
+        ) : null}
+
+        {/* 3-Column Chess.com-style Workspace */}
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[272px_minmax(0,1fr)_380px]">
+          {/* Left Column: Game Info + SummaryPanel */}
+          <aside className="order-2 flex flex-col gap-3 lg:col-span-2 xl:order-1 xl:col-span-1">
+            <div className="rounded-lg border border-[#312e2b] bg-[#262421] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#9b958d]">
+                  Loaded Game
+                </span>
+                <span className="rounded bg-[#312e2b] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#f0ece6]">
+                  {parsedGame.headers.Result}
+                </span>
+              </div>
+              <div className="mt-1.5 text-sm font-semibold text-[#f0ece6]">
+                {parsedGame.headers.White}
+                {parsedGame.headers.WhiteElo ? (
+                  <span className="ml-1 text-xs font-normal text-[#bab5ad]">
+                    ({parsedGame.headers.WhiteElo})
+                  </span>
+                ) : null}
+              </div>
+              <div className="text-xs text-[#bab5ad]">
+                vs {parsedGame.headers.Black}
+                {parsedGame.headers.BlackElo ? (
+                  <span className="ml-1">({parsedGame.headers.BlackElo})</span>
+                ) : null}
+              </div>
+              {parsedGame.headers.Opening ? (
+                <div className="mt-1.5 truncate text-[11px] text-[#a88865]">
+                  {parsedGame.headers.Opening}
+                </div>
+              ) : null}
+            </div>
+
+            <SummaryPanel summary={summary} analysisSide={analysisSide} />
+          </aside>
+
+          {/* Center Column: EvalBar + ChessBoardPanel + Practice Controls */}
+          <section className="order-1 flex flex-col items-center gap-3 xl:order-2">
+            <div className="flex w-full max-w-[600px] items-stretch gap-2">
+              <div className="flex shrink-0 self-stretch">
+                <EvalBar evalLine={currentEvalLine} orientation={orientation} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <ChessBoardPanel
+                  fen={displayFen}
+                  orientation={orientation}
+                  currentPly={currentPly}
+                  showBestMoveArrow={showBestMoveArrow}
+                  practicePrompt={practicePrompt}
+                  onPieceDrop={activeMistake && !practiceSolved ? handlePracticeDrop : undefined}
+                  onFlip={() =>
+                    setOrientation((prev) => (prev === 'white' ? 'black' : 'white'))
+                  }
+                  onFirst={() => goToPly(0)}
+                  onPrev={() => goToPly(displayedPlyIndex - 1)}
+                  onNext={() => goToPly(displayedPlyIndex + 1)}
+                  onLast={() => goToPly(totalPlies)}
+                  canPrev={displayedPlyIndex > 0}
+                  canNext={displayedPlyIndex < totalPlies}
+                />
+              </div>
+            </div>
+
+            {activeMistake ? (
+              <div className="flex w-full max-w-[600px] flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3c3834] bg-[#262421] px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShowBest}
+                    className="inline-flex items-center gap-1.5 rounded bg-[#5c8bb0]/20 px-3 py-1.5 text-xs font-semibold text-[#8bb8db] transition-colors hover:bg-[#5c8bb0]/30"
+                  >
+                    <Lightbulb className="h-3.5 w-3.5" aria-hidden="true" />
+                    Show Best
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextMistake}
+                    disabled={practiceMistakes.length <= 1}
+                    className="inline-flex items-center gap-1.5 rounded bg-[#312e2b] px-3 py-1.5 text-xs font-semibold text-[#f0ece6] transition-colors hover:bg-[#3d3935] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                    Next Mistake
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={exitPractice}
+                  className="rounded bg-[#312e2b] px-3 py-1.5 text-xs font-semibold text-[#bab5ad] transition-colors hover:bg-[#3d3935] hover:text-[#f0ece6]"
+                >
+                  Exit Practice
+                </button>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Right Column: Commentary Card + EvalGraph + MoveList */}
+          <aside className="order-3 flex flex-col gap-3">
+            {/* Selected Move Commentary Card */}
+            <div
+              data-testid="move-commentary"
+              className="rounded-lg border border-[#312e2b] bg-[#262421] p-3"
+            >
+              {activeMistake && !practiceSolved && !practiceRevealed ? (
+                <div className="flex flex-col gap-1">
+                  <div className="text-xs font-semibold text-[#f6b15c]">
+                    Practice Mistakes Active
+                  </div>
+                  <p className="text-xs text-[#bab5ad]">
+                    Solve or click Show Best to reveal the engine commentary for this move.
+                  </p>
+                </div>
+              ) : currentPly ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-xs font-extrabold text-white"
+                        style={{
+                          backgroundColor: CLASSIFICATION_META[currentPly.classification].color,
+                        }}
+                      >
+                        {CLASSIFICATION_META[currentPly.classification].symbol}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-bold text-[#f0ece6]">
+                          {currentPly.moveNumber}
+                          {currentPly.color === 'w' ? '.' : '...'} {currentPly.moveSan}{' '}
+                          <span
+                            className="font-semibold"
+                            style={{
+                              color: CLASSIFICATION_META[currentPly.classification].color,
+                            }}
+                          >
+                            {CLASSIFICATION_META[currentPly.classification].label}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded bg-[#1f1e1c] px-2 py-0.5 font-mono text-xs font-bold text-[#f0ece6]">
+                      {formatEvalScore(currentPly.evalAfter[0])}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#d6d2cb]">
+                    {CLASSIFICATION_META[currentPly.classification].description}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#312e2b] pt-2 text-[11px] text-[#bab5ad]">
+                    <span>
+                      Accuracy:{' '}
+                      <strong className="text-[#f0ece6]">
+                        {currentPly.accuracy.toFixed(1)}%
+                      </strong>
+                    </span>
+                    {bestMoveSanForCommentary ? (
+                      <span>
+                        Best move:{' '}
+                        <strong className="font-mono text-[#96bc4b]">
+                          {bestMoveSanForCommentary}
+                        </strong>
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : currentFrame ? (
+                <div className="flex flex-col gap-1">
+                  <div className="text-sm font-semibold text-[#f0ece6]">
+                    {currentFrame.moveNumber}
+                    {currentFrame.color === 'w' ? '.' : '...'} {currentFrame.moveSan}
+                  </div>
+                  <p className="text-xs text-[#bab5ad]">
+                    Click Review Game to classify this move and see engine evaluation.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs text-[#bab5ad]">
+                    Starting position — click Review Game to analyze all {totalPlies} moves.
+                  </div>
+                  {currentEvalLine ? (
+                    <span className="shrink-0 rounded bg-[#1f1e1c] px-2 py-0.5 font-mono text-xs font-bold text-[#f0ece6]">
+                      {formatEvalScore(currentEvalLine)}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+            </div>
+
+            {/* Evaluation Graph */}
+            <EvalGraph
+              plies={summary?.plies ?? []}
+              currentPlyIndex={displayedPlyIndex}
+              onSelectPly={goToPly}
+            />
+
+            {/* Move List Header + Best-Move Arrow Toggle */}
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[#bab5ad]">
+                Moves ({totalPlies})
+              </span>
+              <button
+                type="button"
+                aria-pressed={showBestMoveArrow}
+                onClick={() => setShowBestMoveArrow((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  showBestMoveArrow
+                    ? 'bg-[#2b3025] text-[#b6dc6b]'
+                    : 'bg-[#262421] text-[#9b958d] hover:text-[#f0ece6]'
+                }`}
+              >
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                Best Arrow
+              </button>
+            </div>
+
+            {/* Move List (classified once review starts/finishes, interactive raw list pre-review) */}
+            {hasAnalyzedPlies && summary ? (
+              <MoveList
+                plies={summary.plies}
+                currentPlyIndex={displayedPlyIndex}
+                onSelectPly={goToPly}
+                maskedPlyIndex={
+                  activeMistake && !practiceSolved && !practiceRevealed
+                    ? activeMistake.ply
+                    : null
+                }
+              />
+            ) : (
+              <div
+                data-testid="pre-review-move-list"
+                className="max-h-80 overflow-y-auto rounded-lg border border-[#312e2b] bg-[#262421] p-1.5"
+              >
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {preReviewRows.map((row) => {
+                      const renderFrame = (frame?: ParsedMoveFrame) => {
+                        if (!frame) {
+                          return <span className="text-[#6d6861]">…</span>;
+                        }
+                        const isActive = displayedPlyIndex === frame.ply;
+                        return (
+                          <button
+                            ref={isActive ? preReviewActiveRef : undefined}
+                            type="button"
+                            onClick={() => goToPly(frame.ply)}
+                            aria-current={isActive ? 'step' : undefined}
+                            className={`flex w-full items-center rounded px-2 py-1 text-left font-mono text-xs font-medium transition-colors ${
+                              isActive
+                                ? 'bg-[#3c3834] text-[#f0ece6] ring-1 ring-[#81b64c]'
+                                : 'text-[#e2ded7] hover:bg-[#312e2b]'
+                            }`}
+                          >
+                            {frame.moveSan}
+                          </button>
+                        );
+                      };
+
+                      return (
+                        <tr
+                          key={`${row.moveNumber}-${row.white?.ply ?? 'none'}-${row.black?.ply ?? 'none'}`}
+                        >
+                          <td className="w-9 select-none px-1.5 py-0.5 text-right font-mono text-[11px] text-[#9b958d]">
+                            {row.moveNumber}.
+                          </td>
+                          <td className="w-[45%] px-0.5 py-0.5">{renderFrame(row.white)}</td>
+                          <td className="w-[45%] px-0.5 py-0.5">{renderFrame(row.black)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </aside>
+        </div>
+      </main>
+
+      <ImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onLoadPgn={handleLoadPgn}
+      />
+    </div>
+  );
+}
+
+export default App;
